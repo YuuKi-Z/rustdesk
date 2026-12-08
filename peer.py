@@ -111,7 +111,7 @@ class User:
 
 def tones(host, cleanup):
     players={}
-    def launch(label):
+    def launch(label,low_latency=True):
         path=BASE / (label+".wav")
         sample=array("h",(round(1100*math.sin(2*math.pi*FREQ[label]*t/RATE)) for t in range(RATE)))
         if not path.exists():
@@ -119,13 +119,14 @@ def tones(host, cleanup):
                 f.setparams((1,2,RATE,0,"NONE","not compressed"))
                 for _ in range(600):
                     f.writeframes(sample.tobytes())
-        proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav","--latency-msec=30","-d","qa_output",
+        latency=["--latency-msec=30"] if low_latency else []
+        proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav",*latency,"-d","qa_output",
                    "--property",f"application.process.binary=rd{label}",
                    "--property",f"application.id=rd.test.{label}",path])
         players[label]=proc
         cleanup.callback(stop,proc)
         return proc
-    for label in FREQ: launch(label)
+    for label in FREQ: launch(label,low_latency=False)
     return players,launch
 
 
@@ -248,6 +249,20 @@ def run(backend):
         def check_filter(sample,allowed):
             errors=change_errors(sample,allowed)
             if errors: raise RuntimeError(", ".join(errors))
+        def filtered_control(phase,first,target):
+            attempts=[first]
+            started=time.monotonic()
+            while True:
+                for key in set(FREQ)-target:
+                    if attempts[-1][key]>max(6,results["local"][key]*.05):
+                        raise RuntimeError(f"{phase}: decoded excluded {key}: {attempts[-1]}")
+                if len(attempts)>=2 and all(not change_errors(v,target) for v in attempts[-2:]):
+                    break
+                if time.monotonic()-started>12:
+                    raise RuntimeError(f"{phase} did not sustain selected streams: {attempts}")
+                attempts.append(levels(peer))
+            print("FILTER_WINDOWS",phase,json.dumps(attempts),flush=True)
+            return attempts[-1]
         def positive_control(phase, first):
             attempts=[first]
             until=time.monotonic()+24
@@ -301,6 +316,8 @@ def run(backend):
                             value=levels(peer)
                             if name=="restore":
                                 value=positive_control("live_restore",value)
+                            else:
+                                value=filtered_control("live_"+name,value,allowed)
                             print(json.dumps({"live_phase":name,"decoded_levels":value}),flush=True)
                             results["live_"+name]=value
                             if name!="restore":
@@ -309,7 +326,8 @@ def run(backend):
                                 raise RuntimeError("Peer restarted during a live policy change")
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
-                    check_filter(measured,allowed)
+                    measured=filtered_control(phase,measured,allowed)
+                    results[phase]=measured
                     if phase=="single" and os.environ["HOST_COMMIT"]!="138b2e151abdfc788badcdb795c1fa935b17d318":
                         target=set(FREQ)-{"chat"}
                         before=levels(host)
@@ -363,6 +381,15 @@ def run(backend):
                 if f":{PORT} " not in socket_state(): raise RuntimeError("Connection lost during measurement")
             for u in [peer,host]:
                 sp.run(["pkill","-u",u.name,"-x","rustdesk"],check=False)
+            if featured and phase=="all":
+                # The initial whole-sink and live restoration controls exercise
+                # the large default Pulse buffer. Exercise short playback
+                # latency in every later session, including both restart cases.
+                for label in FREQ: stop(players[label])
+                for label in FREQ: launch(label)
+                wait_for(lambda:len(inputs(host))==4,10,"Low-latency renderers were not registered")
+                wait_for(lambda:not change_errors(levels(host),set(FREQ)),10,
+                         "Low-latency reference tones are not audible at the host")
             time.sleep(2)
         results["local_after"]=levels(host)
         assert min(results["local_after"].values())>120
