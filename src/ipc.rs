@@ -829,6 +829,17 @@ pub struct CheckIfRestart {
 }
 
 impl CheckIfRestart {
+    fn apply_audio_policy(&mut self) {
+        #[cfg(windows)]
+        {
+            let current = Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS);
+            if self.audio_excluded_apps != current {
+                self.audio_excluded_apps = current;
+                crate::audio_service::app_policy_changed();
+            }
+        }
+    }
+
     pub fn new() -> CheckIfRestart {
         CheckIfRestart {
             stop_service: Config::get_option("stop-service"),
@@ -865,11 +876,8 @@ impl Drop for CheckIfRestart {
             }
             RendezvousMediator::restart();
         }
-        let audio_changed = self.audio_input != Config::get_option("audio-input");
-        #[cfg(windows)]
-        let audio_changed =
-            audio_changed || self.audio_excluded_apps != Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS);
-        if audio_changed {
+        self.apply_audio_policy();
+        if self.audio_input != Config::get_option("audio-input") {
             crate::audio_service::restart();
         }
         if self.voice_call_input != Config::get_option("voice-call-input") {
@@ -1116,7 +1124,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                 allow_err!(stream.send(&Data::Options(Some(v))).await);
             }
             Some(value) => {
-                let _chk = CheckIfRestart::new();
+                let mut check_restart = CheckIfRestart::new();
                 let _nat = CheckTestNatType::new();
                 if let Some(v) = value.get("privacy-mode-impl-key") {
                     crate::privacy_mode::switch(v);
@@ -1137,6 +1145,9 @@ async fn handle(data: Data, stream: &mut Connection) {
                     }
                     return;
                 }
+                // The complete selected mode/list is persisted as one option.
+                // Invalidate queued audio from the old policy before replying.
+                check_restart.apply_audio_policy();
                 allow_err!(stream.send(&Data::Options(None)).await);
                 // Not from a UI that hosts this IPC itself: its copy of the config can be older
                 // than the service's, and the sync sends all of it.

@@ -83,6 +83,8 @@ pub(super) struct CapturePcmReceiver {
 }
 
 pub(super) struct CaptureEncoderConfig {
+    #[cfg(windows)]
+    pub(super) policy_generation: u64,
     pub(super) sample_rate: u32,
     pub(super) encode_channel: Channels,
     pub(super) max_packet_samples: usize,

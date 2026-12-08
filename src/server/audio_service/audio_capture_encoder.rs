@@ -111,6 +111,14 @@ pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: Captur
     let mut state = CaptureEncoderState::new(config.sample_rate, config.encode_channel);
     loop {
         while let Some(packet) = state.next_packet(&context.receiver) {
+            // The old encoder normally drains its queue during shutdown. A
+            // tighter Windows sharing policy must invalidate those old frames.
+            #[cfg(windows)]
+            if config.policy_generation
+                != super::super::APP_POLICY_GENERATION.load(Ordering::Acquire)
+            {
+                return;
+            }
             send_f32(&packet, &mut encoder, &context.service);
             context.receiver.recycle(packet);
         }

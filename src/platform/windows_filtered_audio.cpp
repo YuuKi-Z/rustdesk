@@ -28,6 +28,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Names = std::vector<std::wstring>;
 using Pids = std::set<DWORD>;
+enum class Mode : uint32_t { Exclude = 0, Include = 1 };
 constexpr unsigned kRate = 48000;
 constexpr unsigned kChannels = 2;
 constexpr unsigned kFrames = kRate / 100;
@@ -132,40 +133,64 @@ void visit_ancestors(DWORD pid, const Processes& processes, Visit visit) {
     }
 }
 
-Pids capture_roots(const Processes& processes, const Pids& sessions,
-                   const Names& excluded, std::map<DWORD, uint64_t>& previous_blocked) {
-    Pids blocked, unsafe_ancestors;
+bool is_system_root(const std::wstring& name) {
+    // A tree rooted at a shell/service manager could encompass unrelated apps.
+    static const Names system_roots = {
+        L"explorer.exe", L"services.exe", L"svchost.exe", L"wininit.exe",
+        L"winlogon.exe", L"System", L"cmd.exe", L"powershell.exe", L"pwsh.exe"
+    };
+    return std::any_of(system_roots.begin(), system_roots.end(),
+        [&](const std::wstring& root) { return same_name(name, root); });
+}
+
+// On the Toolhelp path, only query birth times for relevant application trees.
+// A matching PID by itself must never grant inclusion after the PID is reused.
+uint64_t verified_instance(Processes& processes, DWORD id) {
+    auto& instance = processes.at(id).identity;
+    if (!instance) instance = process_birth(id);
+    return instance;
+}
+
+Pids capture_roots(Processes& processes, const Pids& sessions,
+                   const Names& names, std::map<DWORD, uint64_t>& previous_tree,
+                   Mode mode = Mode::Exclude) {
+    const bool include = mode == Mode::Include;
+    Pids tree, unsafe_ancestors;
     std::map<DWORD, std::vector<DWORD>> children;
     for (const auto& entry : processes) {
         children[entry.second.parent].push_back(entry.first);
-        auto previous = previous_blocked.find(entry.first);
+        auto previous = previous_tree.find(entry.first);
         uint64_t identity = entry.second.identity;
-        if (previous != previous_blocked.end() && !identity) identity = process_birth(entry.first);
-        if ((previous != previous_blocked.end() && previous->second == identity) ||
-            std::any_of(excluded.begin(), excluded.end(), [&](const std::wstring& name) {
+        if (previous != previous_tree.end() && !identity) identity = process_birth(entry.first);
+        if ((previous != previous_tree.end() && previous->second == identity && (identity || !include)) ||
+            std::any_of(names.begin(), names.end(), [&](const std::wstring& name) {
                 return same_name(name, entry.second.name);
             })) {
-            blocked.insert(entry.first);
+            if (!include || (!is_system_root(entry.second.name) && verified_instance(processes, entry.first)))
+                tree.insert(entry.first);
         }
     }
-    std::vector<DWORD> pending(blocked.begin(), blocked.end());
+    std::vector<DWORD> pending(tree.begin(), tree.end());
     while (!pending.empty()) {
         DWORD parent = pending.back();
         pending.pop_back();
         auto list = children.find(parent);
         if (list == children.end()) continue;
         for (DWORD child : list->second) {
+            if (include && (is_system_root(processes.at(child).name) || !verified_instance(processes, child)))
+                continue;
             if (processes.at(child).identity &&
                 processes.at(parent).identity > processes.at(child).identity) continue;
-            if (blocked.insert(child).second) pending.push_back(child);
+            if (tree.insert(child).second) pending.push_back(child);
         }
     }
-    // A renderer below an excluded launcher is still excluded after its
-    // parent exits. Keep this classification for the lifetime of the child.
-    previous_blocked.clear();
-    for (DWORD id : blocked) {
+    // Keep a matched helper classified after its launcher exits, but only
+    // for the same process instance (never across PID reuse).
+    previous_tree.clear();
+    for (DWORD id : tree) {
         uint64_t identity = processes.at(id).identity;
-        previous_blocked[id] = identity ? identity : process_birth(id);
+        previous_tree[id] = identity ? identity : process_birth(id);
+        if (include) continue;
         visit_ancestors(id, processes, [&](DWORD ancestor, const Process&) {
             return unsafe_ancestors.insert(ancestor).second;
         });
@@ -174,14 +199,7 @@ Pids capture_roots(const Processes& processes, const Pids& sessions,
     for (DWORD id : sessions) {
         auto p = processes.find(id);
         if (p == processes.end() || unsafe_ancestors.count(id)) continue;
-        // A capture rooted at the shell/service manager can include audio
-        // from an arbitrary new desktop program before it registers a session.
-        static const Names system_roots = {
-            L"explorer.exe", L"services.exe", L"svchost.exe", L"wininit.exe",
-            L"winlogon.exe", L"System", L"cmd.exe", L"powershell.exe", L"pwsh.exe"
-        };
-        if (std::none_of(system_roots.begin(), system_roots.end(),
-                [&](const std::wstring& name) { return same_name(name, p->second.name); })) {
+        if ((!include || tree.count(id)) && !is_system_root(p->second.name)) {
             eligible.insert(id);
         }
     }
@@ -393,7 +411,7 @@ public:
     }
 };
 
-HRESULT run(Activate activate, const Names& excluded, void* context, Stopping stop, Send send) {
+HRESULT run(Activate activate, Mode mode, const Names& names, void* context, Stopping stop, Send send) {
     ComPtr<IMMDeviceEnumerator> devices;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                   IID_PPV_ARGS(&devices));
@@ -403,7 +421,7 @@ HRESULT run(Activate activate, const Names& excluded, void* context, Stopping st
         return HRESULT_FROM_WIN32(GetLastError());
     if (!desktop_session) desktop_session = WTSGetActiveConsoleSessionId();
     Pids sessions;
-    std::map<DWORD, uint64_t> blocked;
+    std::map<DWORD, uint64_t> matched_tree;
     ProcessList process_list;
     std::map<DWORD, std::unique_ptr<Source>> sources;
     std::map<DWORD, ULONGLONG> retry_after;
@@ -438,7 +456,7 @@ HRESULT run(Activate activate, const Names& excluded, void* context, Stopping st
             Processes processes;
             if (!process_list.snapshot(processes)) return E_FAIL;
             next_check = tick + process_list.check_interval_ms();
-            Pids roots = capture_roots(processes, sessions, excluded, blocked);
+            Pids roots = capture_roots(processes, sessions, names, matched_tree, mode);
             for (auto it = sources.begin(); it != sources.end();) {
                 if (!roots.count(it->first)) {
                     it = sources.erase(it);
@@ -499,9 +517,19 @@ HRESULT run(Activate activate, const Names& excluded, void* context, Stopping st
 #else
 #define RD_AUDIO_API
 #endif
-extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run(
-    const wchar_t* excluded_names, void* context, Stopping stopping, Send samples) {
-    if (!excluded_names || !*excluded_names || !stopping || !samples) return E_INVALIDARG;
+extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run_mode(
+    uint32_t mode_value, const wchar_t* app_names, void* context, Stopping stopping, Send samples) {
+    if (!app_names || !stopping || !samples || mode_value > uint32_t(Mode::Include)) return E_INVALIDARG;
+    const auto mode = static_cast<Mode>(mode_value);
+    if (!*app_names) {
+        if (mode != Mode::Include) return E_INVALIDARG;
+        const Packet silence{};
+        while (!stopping(context)) {
+            samples(context, silence.data(), static_cast<uint32_t>(silence.size()));
+            Sleep(10);
+        }
+        return S_OK;
+    }
     HMODULE mmdevapi = LoadLibraryExW(L"mmdevapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!mmdevapi) return HRESULT_FROM_WIN32(GetLastError());
     auto activate = reinterpret_cast<Activate>(GetProcAddress(mmdevapi, "ActivateAudioInterfaceAsync"));
@@ -509,7 +537,7 @@ extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run(
     if (activate && SUCCEEDED(hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
         try {
             Names names;
-            const std::wstring value(excluded_names);
+            const std::wstring value(app_names);
             size_t start = 0;
             while (start < value.size()) {
                 size_t end = value.find(L'\n', start);
@@ -517,7 +545,7 @@ extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run(
                 if (end == std::wstring::npos) break;
                 start = end + 1;
             }
-            hr = run(activate, names, context, stopping, samples);
+            hr = run(activate, mode, names, context, stopping, samples);
         } catch (const std::bad_alloc&) {
             hr = E_OUTOFMEMORY;
         } catch (...) {
@@ -530,3 +558,11 @@ extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run(
     FreeLibrary(mmdevapi);
     return hr;
 }
+
+#ifdef RD_AUDIO_TEST_DLL
+// Backward compatibility with the first-stage standalone verification harness.
+extern "C" RD_AUDIO_API HRESULT rd_filtered_audio_run(
+    const wchar_t* excluded_names, void* context, Stopping stopping, Send samples) {
+    return rd_filtered_audio_run_mode(uint32_t(Mode::Exclude), excluded_names, context, stopping, samples);
+}
+#endif

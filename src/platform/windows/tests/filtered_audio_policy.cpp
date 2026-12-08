@@ -27,5 +27,31 @@ int main() {
     processes.erase(22);
     processes[10] = {1, L"new-game.exe", 11};
     if (!check({10, 11, 12, 21}, "recycled parent PID does not absorb older children")) return 1;
+
+    std::map<DWORD, uint64_t> selected_instances;
+    auto check_selected = [&](const Names& selection, const Pids& rendering, Pids wanted,
+                              const char* test) {
+        if (capture_roots(processes, rendering, selection, selected_instances, Mode::Include) == wanted)
+            return true;
+        std::fprintf(stderr, "Failed: %s\n", test);
+        return false;
+    };
+    // Each new configured selection creates a new capture worker with a fresh identity map.
+    if (!check_selected({}, sessions, {}, "empty inclusion shares nothing")) return 1;
+    if (!check_selected({L"absent.exe"}, sessions, {}, "missing selection shares nothing")) return 1;
+    if (!check_selected({L"explorer.exe"}, sessions, {}, "shell cannot select all independent apps")) return 1;
+    processes[40] = {1, L"game.exe", 12};
+    processes[41] = {40, L"renderer.exe", 13};
+    processes[42] = {1, L"stranger.exe", 14};
+    const Names selection{L"GAME.EXE", L"music.exe"};
+    const Pids playing{10, 11, 30, 31, 40, 41, 42};
+    if (!check_selected(selection, playing, {30, 40}, "case-insensitive selection and distinct trees")) return 1;
+    if (!check_selected(selection, {11, 31, 41, 42}, {31, 41}, "selected launcher renders through helper")) return 1;
+    processes.erase(40);
+    if (!check_selected(selection, playing, {30, 41}, "keep living helper when selected parent exits")) return 1;
+    processes[41] = {1, L"other.exe", 15};
+    if (!check_selected(selection, playing, {30}, "a reused helper PID gains no permission")) return 1;
+    processes[42] = {1, L"Game.exe", 16};
+    if (!check_selected(selection, playing, {30, 42}, "selected app resumes with a fresh PID")) return 1;
     return 0;
 }

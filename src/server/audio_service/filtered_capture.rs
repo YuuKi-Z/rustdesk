@@ -1,3 +1,4 @@
+use super::app_policy::AppPolicy;
 use super::audio_capture_error::CaptureErrorHandler;
 use super::audio_capture_queue::CapturePcmSender;
 use hbb_common::{anyhow::bail, config::Config, ResultType};
@@ -11,7 +12,8 @@ use std::{
 };
 
 extern "C" {
-    fn rd_filtered_audio_run(
+    fn rd_filtered_audio_run_mode(
+        mode: u32,
         names: *const u16,
         context: *mut c_void,
         stopping: extern "C" fn(*mut c_void) -> i32,
@@ -19,26 +21,34 @@ extern "C" {
     ) -> i32;
 }
 
-pub(super) fn configured_names() -> ResultType<Option<Vec<u16>>> {
+pub(super) struct Filter {
+    mode: u32,
+    names: Vec<u16>,
+}
+
+fn valid_executable(name: &str) -> bool {
+    name.len() > 4
+        && name.to_ascii_lowercase().ends_with(".exe")
+        && !name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+        && name.encode_utf16().count() <= 255
+        && !name.chars().any(char::is_control)
+}
+
+pub(super) fn configured_filter() -> Option<Filter> {
     let setting = Config::get_option(base::config::keys::OPTION_AUDIO_EXCLUDED_APPS);
-    if setting.is_empty() {
-        return Ok(None);
-    }
-    let names: Vec<String> = serde_json::from_str(&setting)?;
-    if names.is_empty() {
-        return Ok(None);
-    }
-    // Never turn malformed nonempty exclusions into an unfiltered stream.
-    for name in &names {
-        if name.len() <= 4
-            || !name.to_ascii_lowercase().ends_with(".exe")
-            || name.contains(['/', '\\', ':'])
-            || name.chars().any(char::is_control)
-        {
-            bail!("Invalid executable name in audio-excluded-apps");
+    let (mode, names) = match AppPolicy::parse(&setting, valid_executable) {
+        Ok(AppPolicy::All) => return None,
+        Ok(AppPolicy::Exclude(names)) => (0, names),
+        Ok(AppPolicy::Include(names)) => (1, names),
+        Err(err) => {
+            hbb_common::log::warn!("Invalid application audio policy, muting system sound: {err}");
+            (1, Vec::new())
         }
-    }
-    Ok(Some(names.join("\n").encode_utf16().chain([0]).collect()))
+    };
+    Some(Filter {
+        mode,
+        names: names.join("\n").encode_utf16().chain([0]).collect(),
+    })
 }
 
 struct CallbackContext {
@@ -73,7 +83,7 @@ pub(super) struct Stream {
 
 impl Stream {
     pub(super) fn start(
-        names: Vec<u16>,
+        filter: Filter,
         sender: CapturePcmSender,
         errors: CaptureErrorHandler,
     ) -> ResultType<Self> {
@@ -87,8 +97,9 @@ impl Stream {
                     sender,
                 };
                 let result = unsafe {
-                    rd_filtered_audio_run(
-                        names.as_ptr(),
+                    rd_filtered_audio_run_mode(
+                        filter.mode,
+                        filter.names.as_ptr(),
                         (&mut context as *mut CallbackContext).cast(),
                         stopping,
                         samples,
@@ -120,6 +131,20 @@ impl Drop for Stream {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_executable;
+
+    #[test]
+    fn windows_application_identifiers_are_executable_basenames() {
+        assert!(valid_executable("Oopz.EXE"));
+        assert!(valid_executable("游戏 2.exe"));
+        for name in ["", ".exe", "oopz", "x/y.exe", "C:\\x.exe", "x?.exe", "x\ny.exe"] {
+            assert!(!valid_executable(name), "{name:?}");
         }
     }
 }

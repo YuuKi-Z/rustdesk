@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const NAME: &'static str = "audio";
 pub const AUDIO_DATA_SIZE_U8: usize = 960 * 4; // 10ms in 48000 stereo
 static RESTARTING: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static APP_POLICY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 lazy_static::lazy_static! {
     static ref VOICE_CALL_INPUT_DEVICE: Arc::<Mutex::<Option<String>>> = Default::default();
@@ -75,6 +77,12 @@ pub fn restart() {
         return;
     }
     RESTARTING.store(true, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+pub fn app_policy_changed() {
+    APP_POLICY_GENERATION.fetch_add(1, Ordering::AcqRel);
+    restart();
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -195,6 +203,8 @@ mod audio_capture;
 mod audio_capture_error;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 mod audio_capture_queue;
+#[cfg(any(windows, test))]
+mod app_policy;
 #[cfg(windows)]
 mod filtered_capture;
 
@@ -222,6 +232,8 @@ mod cpal_impl {
     #[derive(Default)]
     pub struct State {
         stream: Option<ActiveCaptureStream>,
+        #[cfg(windows)]
+        policy_generation: u64,
     }
 
     struct ActiveCaptureStream {
@@ -286,10 +298,21 @@ mod cpal_impl {
                 super::restart();
             }
         }
-        if !RESTARTING.load(Ordering::SeqCst) {
+        let restarting = RESTARTING.load(Ordering::SeqCst);
+        #[cfg(windows)]
+        let generation = APP_POLICY_GENERATION.load(Ordering::Acquire);
+        #[cfg(windows)]
+        let restarting = restarting || state.policy_generation != generation;
+        if !restarting {
             run_serv_snapshot(sp, state)
         } else {
-            run_restart(sp, state)
+            run_restart(sp, state)?;
+            #[cfg(windows)]
+            {
+                // A second Apply during recreation must cause another restart.
+                state.policy_generation = generation;
+            }
+            Ok(())
         }
     }
 
@@ -477,9 +500,12 @@ mod cpal_impl {
     fn play(sp: &GenericService) -> ResultType<ActiveCaptureStream> {
         use cpal::SampleFormat::*;
         #[cfg(windows)]
+        let policy_generation = APP_POLICY_GENERATION.load(Ordering::Acquire);
+        #[cfg(windows)]
         if super::get_audio_input().is_empty() {
-            if let Some(names) = filtered_capture::configured_names()? {
+            if let Some(filter) = filtered_capture::configured_filter() {
                 let config = audio_capture_queue::CaptureEncoderConfig {
+                    policy_generation,
                     sample_rate: 48000,
                     encode_channel: Stereo,
                     max_packet_samples: 960,
@@ -487,7 +513,7 @@ mod cpal_impl {
                 let (sender, encoder_worker) =
                     audio_capture_queue::start_capture_encoder(config, sp.clone())?;
                 let errors = CaptureErrorHandler::default();
-                let stream = filtered_capture::Stream::start(names, sender, errors.clone())?;
+                let stream = filtered_capture::Stream::start(filter, sender, errors.clone())?;
                 return Ok(ActiveCaptureStream {
                     stream: Some(Box::new(stream)),
                     format: Arc::new(create_format_msg(48000, 2)),
@@ -515,6 +541,8 @@ mod cpal_impl {
         let max_channels = config.channels().max(ch as u16);
         let (_, max_packet_samples) = capture_packet_layout(sample_rate, max_channels)?;
         let encoder_config = audio_capture_queue::CaptureEncoderConfig {
+            #[cfg(windows)]
+            policy_generation,
             sample_rate,
             encode_channel: ch,
             max_packet_samples,
