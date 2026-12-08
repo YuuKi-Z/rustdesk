@@ -38,8 +38,17 @@ def hashed(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def start_tone(qa, label):
+    proc = subprocess.Popen([qa / f"fixture-{label}.exe", qa / (label + ".wav")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    if proc.stdout.readline().strip() != b"ready":
+        raise RuntimeError("Tone process failed")
+    return proc
+
+
 def tones(qa):
-    players = []
+    players = {}
     for label, hz in HZ.items():
         exe = qa / f"fixture-{label}.exe"
         shutil.copy2(qa / "tones.exe", exe)
@@ -47,11 +56,7 @@ def tones(qa):
             out.setparams((1, 2, 48000, 0, "NONE", "NONE"))
             data = array.array("h", (round(1300 * math.sin(2 * math.pi * hz * n / 48000)) for n in range(48000)))
             out.writeframes(data.tobytes())
-        proc = subprocess.Popen([exe, qa / (label + ".wav")], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
-        players.append(proc)
-        if proc.stdout.readline().strip() != b"ready":
-            raise RuntimeError("Tone process failed")
+        players[label] = start_tone(qa, label)
     return players
 
 
@@ -105,7 +110,7 @@ def run():
     print("::add-mask::" + password)
     (config / "RustDesk.toml").write_text("password = " + json.dumps(password) + "\n", encoding="utf8")
     report = {}
-    players = []
+    players = {}
     try:
         players = tones(qa)
         for phase in (["baseline", "filtered", "restored"] if feature else ["stock-control"]):
@@ -116,6 +121,8 @@ def run():
                        "custom-rendezvous-server":"127.0.0.1:29999",
                        "approve-mode":"password", "verification-method":"use-permanent-password",
                        "enable-audio":"Y", "audio-excluded-apps": json.dumps(excluded)}
+            if phase == "restored":
+                del options["audio-excluded-apps"]
             content = "rendezvous_server = '127.0.0.1:29999'\n[options]\n"
             content += "".join(f"{key} = {json.dumps(value)}\n" for key, value in options.items())
             (config / "RustDesk2.toml").write_text(content, encoding="utf8")
@@ -142,12 +149,24 @@ def run():
                                   "received_magnitudes":result}))
                 report[phase] = result
                 if phase == "filtered":
-                    for name in ("chat","music"):
-                        if result[name] > max(5, report["baseline"][name] * .12):
-                            raise RuntimeError(f"Excluded tone present in stock viewer: {name}")
-                    for name in ("game","late"):
-                        if result[name] < report["baseline"][name] * .40:
-                            raise RuntimeError(f"Allowed tone missing in stock viewer: {name}")
+                    def check_filter(sample):
+                        for name in ("chat","music"):
+                            if sample[name] > max(5, report["baseline"][name] * .12):
+                                raise RuntimeError(f"Excluded tone present in stock viewer: {name}")
+                        for name in ("game","late"):
+                            if sample[name] < report["baseline"][name] * .40:
+                                raise RuntimeError(f"Allowed tone missing in stock viewer: {name}")
+                    check_filter(result)
+                    previous = players["chat"].pid
+                    kill(players["chat"])
+                    players["chat"] = start_tone(qa, "chat")
+                    assert previous != players["chat"].pid and session()
+                    restarted = measure(qa, v, "restarted")
+                    print(json.dumps({"phase":"restarted", "old_chat_pid":previous,
+                                      "new_chat_pid":players["chat"].pid,
+                                      "received_magnitudes":restarted}))
+                    check_filter(restarted)
+                    assert session()
                 elif min(result.values()) < 30:
                     raise RuntimeError("Missing positive-control tone at viewer output")
             finally:
@@ -155,7 +174,7 @@ def run():
                 kill(h)
                 time.sleep(1)
     finally:
-        for proc in players:
+        for proc in players.values():
             kill(proc)
     print("Positive stock receiving-side control passed." if not feature else
           "Stock viewer verified allowed, excluded and restored audio over authenticated loopback.")
