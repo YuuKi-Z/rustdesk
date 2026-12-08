@@ -219,6 +219,10 @@ jobs:
             echo $JOBS
             if [ -f /opt/artifacts/rd-rust-deps.tar.gz ]; then
               tar xzf /opt/artifacts/rd-rust-deps.tar.gz -C /workspace
+              # Cargo's fingerprints record mtimes. Never let a newer baseline cache skip a
+              # changed workspace source file when two test runs overlap.
+              git ls-files -z | xargs -0 -r touch -c --
+              git submodule foreach --recursive 'git ls-files -z | xargs -0 -r touch -c --'
             fi
             cargo build --locked --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake --release
             if [ ! -f /opt/artifacts/rd-rust-deps.tar.gz ]; then
@@ -349,6 +353,19 @@ jobs:
           set -eu
           test "$(dpkg-deb -f rustdesk-*-x86_64.deb Architecture)" = amd64
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          echo "Testing RustDesk extracted from the Debian package"
+          sudo apt-get install -y xvfb xauth libgtk-3-0 libayatana-appindicator3-1 \
+            libxdo3 libasound2 libgstreamer-plugins-base1.0-0 gstreamer1.0-pipewire \
+            libxfixes3 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libva-drm2 libva-x11-2
+          app=/tmp/deb/usr/share/rustdesk
+          for elf in "$app/rustdesk" "$app/lib/librustdesk.so" "$app/lib/libflutter_linux_gtk.so"; do
+            readelf -h "$elf" | grep -F 'Advanced Micro Devices X86-64'
+          done
+          export LD_LIBRARY_PATH="$app/lib"
+          ldd "$app/rustdesk"
+          version=$(timeout 30s xvfb-run -a "$app/rustdesk" --version)
+          test "$version" = '1.5.5'
+          printf 'Verified executable reports %s\n' "$version"
           git rev-parse HEAD > BUILD-COMMIT.txt
           sha256sum rustdesk-*-x86_64.deb > debian.sha256
       - name: Upload Linux x64 Debian package
