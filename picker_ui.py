@@ -89,9 +89,18 @@ def main():
     x,y,w,h=[int(geo[k]) for k in ("X","Y","WIDTH","HEIGHT")]
     if not (named("general") or text_rect(screen_words(),"general")):
         settings=named("settings")
-        if settings: click(settings)
-        else: xdo("mousemove",x+w-113,y+16,"click",1)
-        time.sleep(1)
+        if settings:
+            click(settings)
+            time.sleep(.6)
+        if not (named("general") or text_rect(screen_words(),"general")):
+            # The main Flutter tab bar has three 27-pixel window buttons.
+            xdo("mousemove",x+w-95,y+14,"click",1)
+            time.sleep(.8)
+        if not (named("general") or text_rect(screen_words(),"general")):
+            field=text_rect(screen_words(),"id")
+            if field:
+                xdo("mousemove",x+177,field[1]+field[3]//2,"click",1)
+                time.sleep(.8)
     for _ in range(14):
         button=named("application audio") or text_rect(screen_words(),"application audio")
         if button: break
