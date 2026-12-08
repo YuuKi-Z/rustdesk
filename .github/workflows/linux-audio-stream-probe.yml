@@ -1,4 +1,4 @@
-name: Compare app-targeted PipeWire stream scheduling
+name: Validate simultaneous isolated Linux application recordings
 on:
   push:
     branches: [ci/linux-audio-direct-graph]
@@ -13,9 +13,11 @@ jobs:
       max-parallel: 2
       fail-fast: false
       matrix:
-        variants:
-          - "baseline passive group private"
-          - "f20 f5 f32 private-passive noadjust"
+        include:
+          - candidate: fragment20
+            commit: a4c35650320792459ebdb8feba10c847959682dc
+          - candidate: independent
+            commit: eb1b6b56138f9e86417fe277459da0b7c9b868a4
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -24,13 +26,20 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev pipewire pipewire-pulse wireplumber
-      - run: cargo build --manifest-path fixture/Cargo.toml --release
-      - name: Test eligible playback only
+      - name: Build exact candidate and test channel conversion
         env:
-          SCHEDULE_VARIANTS: ${{ matrix.variants }}
+          SOURCE_COMMIT: ${{ matrix.commit }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
+          for name in app_policy.rs linux_capture.rs; do
+              git show "$SOURCE_COMMIT:src/server/audio_service/$name" > "fixture/src/$name"
+          done
+          cargo test --manifest-path fixture/Cargo.toml --release
+          cargo build --manifest-path fixture/Cargo.toml --release
+      - name: Measure three, four, six and eight allowed streams
         run: dbus-run-session -- bash session.sh pipewire
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: trace-${{ strategy.job-index }}
-          path: result*.json
+          name: ${{ matrix.candidate }}
+          path: result.json
