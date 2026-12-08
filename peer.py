@@ -319,7 +319,10 @@ def run(backend):
                             local=levels(host)
                             received=levels(peer)
                             for app in target:
-                                expected=measured[app]*local[app]/before[app]
+                                ratio=local[app]/before[app]
+                                if not .20<ratio<.75:
+                                    raise RuntimeError(f"Software sink control did not attenuate local {app}: {ratio}")
+                                expected=measured[app]*ratio
                                 if abs(received[app]-expected)>max(35,expected*.22):
                                     raise RuntimeError(f"Wrong sink gain in decoded {app}: {received[app]} vs {expected}")
                             if received["chat"]>max(6,results["local"]["chat"]*.05):
