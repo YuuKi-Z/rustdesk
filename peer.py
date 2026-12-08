@@ -180,6 +180,12 @@ def run(backend):
     print("::add-mask::"+password)
     featured=bool(os.environ.get("HOST_RUN"))
     binary=BASE/"host/usr/share/rustdesk/rustdesk" if featured else STOCK
+    host.env["LD_LIBRARY_PATH"]=str(binary.parent/"lib")
+    peer.env["LD_LIBRARY_PATH"]=str(STOCK.parent/"lib")
+    host_sha=hashlib.sha256((binary.parent/"lib/librustdesk.so").read_bytes()).hexdigest()
+    stock_sha=hashlib.sha256((STOCK.parent/"lib/librustdesk.so").read_bytes()).hexdigest()
+    print(json.dumps({"feature":featured, "host_library_sha256":host_sha,"stock_library_sha256":stock_sha}))
+    assert (host_sha!=stock_sha)==featured
     configs=host.home/".config/rustdesk"
     viewer_configs=peer.home/".config/rustdesk"
     host.file(configs/"RustDesk.toml","password = "+json.dumps(password)+"\n")

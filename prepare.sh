@@ -25,8 +25,8 @@ if [[ ! -x /usr/bin/pulseaudio ]]; then
     command -v pipewire-pulse
 fi
 rd=/opt/rd-audio/stock/usr/share/rustdesk
-ldd "$rd/rustdesk" > /tmp/rd-audio-ldd.txt
-ldd "$rd/lib/librustdesk.so" >> /tmp/rd-audio-ldd.txt
+LD_LIBRARY_PATH="$rd/lib" ldd "$rd/rustdesk" > /tmp/rd-audio-ldd.txt
+LD_LIBRARY_PATH="$rd/lib" ldd "$rd/lib/librustdesk.so" >> /tmp/rd-audio-ldd.txt
 if grep 'not found' /tmp/rd-audio-ldd.txt; then exit 1; fi
 for user in rdhost rdpeer; do
     useradd -m -s /bin/bash "$user"
