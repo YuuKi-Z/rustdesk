@@ -198,6 +198,7 @@ fn produce(request: Request, sender: mpsc::Sender<Event>) -> ResultType<()> {
 }
 
 fn record_source(name: &str, sender: mpsc::Sender<Event>) -> ResultType<()> {
+    log::info!("Recording PulseAudio source {:?}", name);
     let spec = pulse::sample::Spec {
         format: pulse::sample::Format::F32le,
         channels: 2,
@@ -227,7 +228,12 @@ fn record_source(name: &str, sender: mpsc::Sender<Event>) -> ResultType<()> {
         } else {
             Bytes::copy_from_slice(&frame)
         };
-        let _ = sender.try_send(Event::Frame(bytes));
+        // pa_simple_read can drain several buffered frames in one burst. Wait
+        // for the IPC writer so ordinary desktop and microphone capture keep
+        // the same frame sequence as the direct, unfiltered capture path.
+        if sender.blocking_send(Event::Frame(bytes)).is_err() {
+            break;
+        }
     }
     Ok(())
 }
