@@ -15,7 +15,7 @@ import wave
 from stream_monitor import measure, stop_process, RATE, TONES
 
 exe = Path(__file__).resolve().parent / 'fixture' / 'target' / 'release' / 'audio-mixer-probe'
-TONES['late'] = 2300
+TONES['late'] = 2700
 def player(root, label):
     bin = root / ('rd' + label)
     if not bin.exists():
@@ -47,6 +47,7 @@ def check(rec, wanted, phase):
     for k,value in levels.items():
         if not ((value > .018) if k in wanted else (value < .001)): raise RuntimeError((phase, k, value))
     if not wanted and rms > .001: raise RuntimeError(('silence', rms))
+    return levels
 
 with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     root=Path(temp)
@@ -125,6 +126,12 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     late=start('late')
     check(waiting,{'late'},'first selected playback starts during prolonged silence')
     stop_process(waiting)
+    three=record(['rdchat'])
+    for window in range(10):
+        levels=check(three,{'game','music','late'},'three allowed '+str(window))
+        if any(not .034 < levels[k] < .052 for k in ['game','music','late']):
+            raise RuntimeError(('three-source amplitude drift',window,levels))
+    stop_process(three)
     reference=measure('qa_main')
     print('host final mix',reference,flush=True)
     if min(reference.values()) < .015: raise RuntimeError(reference)
