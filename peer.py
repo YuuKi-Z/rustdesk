@@ -117,7 +117,7 @@ def tones(host, cleanup):
         if not path.exists():
             with wave.open(str(path),"wb") as f:
                 f.setparams((1,2,RATE,0,"NONE","not compressed"))
-                for _ in range(180):
+                for _ in range(600):
                     f.writeframes(sample.tobytes())
         proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav","-d","qa_output",
                    "--property",f"application.process.binary=rd{label}",
@@ -198,6 +198,11 @@ def run(backend):
         players,launch=tones(host,clean)
         wait_for(lambda:len(inputs(host))==4,10,"Missing host player streams")
         print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
+        if featured:
+            bridge=BASE/"bin/picker_bridge.py"
+            expected=host.output("python3",str(bridge),str(binary.parent/"lib/librustdesk.so"))
+            results["picker_bridge"]=json.loads(expected.strip().splitlines()[-1])
+            print("PACKAGED_PICKER_BRIDGE",expected.strip(),flush=True)
         results["local"]=levels(host)
         assert min(results["local"].values())>120
         assert max(levels(peer).values())<5
@@ -251,6 +256,25 @@ def run(backend):
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
                     check_filter(measured,allowed)
+                    if phase=="single":
+                        target=set(FREQ)-{"chat"}
+                        before=levels(host)
+                        host.output("pactl","set-sink-volume","qa_output","70%")
+                        try:
+                            time.sleep(1.0)
+                            local=levels(host)
+                            received=levels(peer)
+                            for app in target:
+                                expected=measured[app]*local[app]/before[app]
+                                if abs(received[app]-expected)>max(35,expected*.22):
+                                    raise RuntimeError(f"Wrong sink gain in decoded {app}: {received[app]} vs {expected}")
+                            if received["chat"]>max(6,results["all"]["chat"]*.12):
+                                raise RuntimeError("Excluded chat audible after software sink volume change")
+                            rows={"host_before":before,"host_after":local,"viewer_before":measured,"viewer_after":received}
+                            results["volume_70_percent"]=rows
+                            print("DECODED_SINK_GAIN",json.dumps(rows),flush=True)
+                        finally:
+                            host.output("pactl","set-sink-volume","qa_output","100%")
                     if phase=="multiple":
                         stop(players["chat"]); launch("chat")
                         time.sleep(2)
@@ -266,6 +290,29 @@ def run(backend):
             time.sleep(2)
         results["local_after"]=levels(host)
         assert min(results["local_after"].values())>120
+        if featured:
+            # Only the empty include rule is saved. Any displayed executable
+            # names therefore came from the running applications list.
+            host.file(configs/"RustDesk2.toml",config_text(dict(base_options,**{"audio-excluded-apps":json.dumps(policy("empty"))})))
+            host.env.pop("NO_AT_BRIDGE",None)
+            host.env["GTK_MODULES"]="gail:atk-bridge"
+            host.env["ACCESSIBILITY_ENABLED"]="1"
+            window=None
+            try:
+                host.output("gsettings","set","org.gnome.desktop.interface","toolkit-accessibility","true")
+                window=host.start("application-settings",[binary],cwd=binary.parent)
+                script=BASE/"bin/picker_ui.py"
+                evidence=host.start("picker-evidence",["/usr/bin/python3",str(script)])
+                if evidence.wait(55)==0:
+                    import shutil
+                    shutil.copyfile(host.home/"rd-picker.png",BASE/"picker.png")
+                    results["picker_ui"]="verified fixture labels and actions"
+                else:
+                    print("UI screenshot unavailable: ", (BASE/"rdhost-picker-evidence.log").read_text(errors="replace")[-400:])
+            except Exception as error:
+                print("Optional picker screenshot unavailable:",type(error).__name__)
+            finally:
+                if window: stop(window)
     (BASE/"levels.json").write_text(json.dumps(results,indent=2))
 
 

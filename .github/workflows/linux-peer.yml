@@ -56,3 +56,11 @@ jobs:
           path: /opt/rd-audio/levels.json
           if-no-files-found: error
           retention-days: 7
+      - name: Keep the verified Linux picker screenshot
+        if: success() && env.HOST_RUN != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-application-picker-${{ matrix.backend }}
+          path: /opt/rd-audio/picker.png
+          if-no-files-found: ignore
+          retention-days: 7
