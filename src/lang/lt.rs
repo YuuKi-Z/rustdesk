@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Įgalinti Unicode įvestį"),
         ("unicode-input-tip", "Perimti Unicode tekstą, kurį siunčia tokie įrankiai kaip KeePassXC Auto-Type. Reikalingas įvesties šaltinis 1."),
         ("Remote terminal access requires an active desktop session", "Nuotolinei prieigai prie terminalo reikia aktyvaus darbalaukio seanso"),
+        ("Exclude applications from system sound", ""),
+        ("audio-exclusion-tip", ""),
+        ("audio-exclusion-windows-version", ""),
+        ("audio-exclusion-list-error", ""),
+        ("Clear audio exclusions", ""),
+        ("No matching applications", ""),
+        ("Choose .exe files", ""),
     ].iter().cloned().collect();
 }

@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "Aktivizo hyrjen Unicode"),
         ("unicode-input-tip", "Kap tekstin Unicode të dërguar nga mjete si KeePassXC Auto-Type. Kërkon burimin e hyrjes 1."),
         ("Remote terminal access requires an active desktop session", "Për të hyrë në terminal nga larg, nevojitet një sesion aktiv i desktopit"),
+        ("Exclude applications from system sound", ""),
+        ("audio-exclusion-tip", ""),
+        ("audio-exclusion-windows-version", ""),
+        ("audio-exclusion-list-error", ""),
+        ("Clear audio exclusions", ""),
+        ("No matching applications", ""),
+        ("Choose .exe files", ""),
     ].iter().cloned().collect();
 }
