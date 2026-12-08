@@ -20,7 +20,8 @@ def run():
     key = "audio-excluded-apps"
     lines = [line for line in text.splitlines() if not line.startswith(key)]
     pos = next(i for i,s in enumerate(lines) if s.strip() == "[options]")
-    lines.insert(pos + 1, key + " = " + json.dumps(json.dumps(["fixture-chat.exe","fixture-music.exe"])))
+    policy = {"v":2,"mode":"include","apps":["fixture-game.exe","fixture-music.exe"]}
+    lines.insert(pos + 1, key + " = " + json.dumps(json.dumps(policy)))
     profile.write_text("\n".join(lines)+"\n",encoding="utf8")
     proc = subprocess.Popen([host],cwd=host.parent)
     app = Application(backend="uia").connect(process=proc.pid)
@@ -51,7 +52,7 @@ def run():
         time.sleep(1)
         rect = win.rectangle()
         for _ in range(11):
-            button = find_visible("Exclude applications from system sound")
+            button = find_visible("Application audio")
             if button:
                 button.click_input()
                 break
@@ -61,7 +62,7 @@ def run():
         apply = find_visible("Apply")
         cancel = find_visible("Cancel")
         browse = find_visible("Choose .exe files")
-        if not (apply and cancel and browse and find_visible("fixture-chat.exe")):
+        if not (apply and cancel and browse and find_visible("fixture-game.exe") and find_visible("Only selected applications")):
             raise RuntimeError("Could not verify that the application picker is open; no screenshot taken")
         edit = next((w for w in win.descendants(control_type="Edit") if w.is_visible()),None)
         if edit:
@@ -69,8 +70,8 @@ def run():
             edit.type_keys("fixture", with_spaces=True)
             time.sleep(.4)
         # Crop to the dialog content, avoiding unrelated desktop regions.
-        heading = find_visible("Exclude applications from system sound")
-        labels = [find_visible("fixture-chat.exe"), find_visible("fixture-music.exe"), apply, cancel, browse]
+        heading = find_visible("Application audio")
+        labels = [find_visible("fixture-game.exe"), find_visible("fixture-music.exe"), apply, cancel, browse, find_visible("Only selected applications")]
         bounds = [item.rectangle() for item in labels if item]
         left, top = min(b.left for b in bounds)-28, min(b.top for b in bounds)-130
         right, bottom = max(b.right for b in bounds)+28, max(b.bottom for b in bounds)+20

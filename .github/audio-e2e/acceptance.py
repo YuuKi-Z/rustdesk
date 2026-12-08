@@ -60,12 +60,17 @@ def tones(qa):
     return players
 
 
-def measure(qa, proc, phase):
+def measure(qa, proc, phase, expect_silence=False):
     wavefile = qa / f"{phase}-viewer.wav"
-    subprocess.run([os.environ["QA_METER"], str(proc.pid), "includetree", wavefile], check=True, timeout=25)
+    out = subprocess.run([os.environ["QA_METER"], str(proc.pid), "includetree", wavefile],
+                         check=True, timeout=25, capture_output=True, text=True).stdout
+    if "Capturing 10 seconds" not in out or "Finished." not in out:
+        raise RuntimeError("Independent WASAPI meter did not complete its capture")
     with wave.open(str(wavefile), "rb") as sound:
         rate, channels = sound.getframerate(), sound.getnchannels()
-        assert sound.getsampwidth() == 2 and sound.getnframes() > rate * 6
+        assert sound.getsampwidth() == 2
+        if sound.getnframes() <= rate * 6 and not expect_silence:
+            raise RuntimeError("Too few stock viewer PCM frames")
         buf = array.array("h", sound.readframes(sound.getnframes()))[::channels]
     wavefile.unlink()
     n = rate // 20
@@ -74,9 +79,16 @@ def measure(qa, proc, phase):
         # Hann-windowed Fourier magnitude at each known fixture frequency.
         kernel = [complex(math.cos(2*math.pi*freq*i/rate), math.sin(2*math.pi*freq*i/rate)) *
                   (.5 - .5 * math.cos(2*math.pi*i/n)) for i in range(n)]
+        start_at = 2*rate if len(buf) > rate*6 else 0
         levels = [abs(sum(x*w for x,w in zip(buf[start:start+n],kernel)))*4/n
-                  for start in range(2 * rate, len(buf)-n, n)]
-        result[label] = round(statistics.median(levels), 2)
+                  for start in range(start_at, len(buf)-n, n)]
+        result[label] = round(statistics.median(levels), 2) if levels else 0
+    if expect_silence:
+        retained = buf[start_at:]
+        rms = (sum(v*v for v in retained)/len(retained))**.5 if retained else 0
+        print(json.dumps({"phase":phase,"observed_pcm_frames":len(buf),"silent_pcm_rms":round(rms,2)}))
+        if rms > 18:
+            raise RuntimeError("Unexpected broadband sound in a silent phase")
     return result
 
 
@@ -113,7 +125,7 @@ def run():
     players = {}
     try:
         players = tones(qa)
-        for phase in (["baseline", "filtered", "restored"] if feature else ["stock-control"]):
+        for phase in (["baseline", "filtered", "include", "unopened", "empty", "restored"] if feature else ["stock-control"]):
             excluded = ["rustdesk.exe"]
             if phase == "filtered":
                 excluded += ["fixture-chat.exe", "fixture-music.exe"]
@@ -123,6 +135,11 @@ def run():
                        "enable-audio":"Y", "audio-excluded-apps": json.dumps(excluded)}
             if phase == "restored":
                 del options["audio-excluded-apps"]
+            elif phase in ("include","unopened","empty"):
+                apps = {"include":["fixture-game.exe","fixture-music.exe"],"unopened":["fixture-game.exe"],"empty":[]}[phase]
+                options["audio-excluded-apps"] = json.dumps({"v":2,"mode":"include","apps":apps})
+                if phase in ("include","unopened"):
+                    kill(players["late" if phase == "include" else "game"])
             content = "rendezvous_server = '127.0.0.1:29999'\n[options]\n"
             content += "".join(f"{key} = {json.dumps(value)}\n" for key, value in options.items())
             (config / "RustDesk2.toml").write_text(content, encoding="utf8")
@@ -142,21 +159,21 @@ def run():
                 time.sleep(5)
                 if not session():
                     raise RuntimeError("Session was lost before measurement")
-                result = measure(qa, v, phase)
+                result = measure(qa, v, phase, expect_silence=phase in ("unopened","empty"))
                 if not session():
                     raise RuntimeError("Session was lost during measurement")
                 print(json.dumps({"phase":phase, "server_pid":h.pid, "stock_pid":v.pid,
                                   "received_magnitudes":result}))
                 report[phase] = result
-                if phase == "filtered":
-                    def check_filter(sample):
-                        for name in ("chat","music"):
+                def check_filter(sample, allowed):
+                        for name in HZ.keys() - set(allowed):
                             if sample[name] > max(5, report["baseline"][name] * .12):
-                                raise RuntimeError(f"Excluded tone present in stock viewer: {name}")
-                        for name in ("game","late"):
+                                raise RuntimeError(f"Unselected tone present in stock viewer: {name}")
+                        for name in allowed:
                             if sample[name] < report["baseline"][name] * .40:
                                 raise RuntimeError(f"Allowed tone missing in stock viewer: {name}")
-                    check_filter(result)
+                if phase == "filtered":
+                    check_filter(result, ["game","late"])
                     previous = players["chat"].pid
                     kill(players["chat"])
                     players["chat"] = start_tone(qa, "chat")
@@ -165,7 +182,18 @@ def run():
                     print(json.dumps({"phase":"restarted", "old_chat_pid":previous,
                                       "new_chat_pid":players["chat"].pid,
                                       "received_magnitudes":restarted}))
-                    check_filter(restarted)
+                    check_filter(restarted, ["game","late"])
+                    assert session()
+                elif phase in ("include","unopened","empty"):
+                    allowed = ["game","music"] if phase == "include" else []
+                    check_filter(result, allowed)
+                    if phase != "empty":
+                        name = "late" if phase == "include" else "game"
+                        players[name] = start_tone(qa, name)
+                        time.sleep(2)
+                        after = measure(qa, v, phase + "-started")
+                        print(json.dumps({"phase":phase+"-started","stock_pid":v.pid,"received_magnitudes":after}))
+                        check_filter(after, allowed if phase == "include" else ["game"])
                     assert session()
                 elif min(result.values()) < 30:
                     raise RuntimeError("Missing positive-control tone at viewer output")
@@ -178,6 +206,7 @@ def run():
             kill(proc)
     print("Positive stock receiving-side control passed." if not feature else
           "Stock viewer verified allowed, excluded and restored audio over authenticated loopback.")
+    (qa/"portable-results.json").write_text(json.dumps(report),encoding="utf8")
 
 
 if __name__ == "__main__":

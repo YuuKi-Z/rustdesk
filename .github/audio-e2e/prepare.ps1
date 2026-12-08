@@ -25,7 +25,7 @@ if (!(Test-Path -LiteralPath $hostExe -PathType Leaf)) {throw 'Missing host'}
 "QA_STOCK=$stock" | Out-File $env:GITHUB_ENV -Append
 "QA_DIR=$qa" | Out-File $env:GITHUB_ENV -Append
 $foreign = '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
-foreach ($exe in @($stock,$hostExe)) {
+foreach ($exe in @($stock,$hostExe,(Join-Path $env:ProgramFiles 'RustDesk\RustDesk.exe'))) {
     foreach ($direction in @('Inbound','Outbound')) {
         New-NetFirewallRule -DisplayName "E2E local peer $direction" -Profile Any -Direction $direction -Program $exe -RemoteAddress $foreign -Action Block | Out-Null
     }

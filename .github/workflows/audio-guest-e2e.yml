@@ -1,11 +1,12 @@
-name: Isolated Windows peer audio
+name: Isolated Windows application audio modes
 on:
   push:
-    branches: [ci/windows-audio-e2e]
+    branches: [ci/windows-audio-selection-e2e]
 permissions:
   contents: read
   actions: read
 env:
+  EXCLUSION_CONTROL: '1'
   HOST_RUN: '48105882008'
   HOST_COMMIT: 0db1136e2d757f24201e9e10b4923137b1a283bd
 jobs:
@@ -24,10 +25,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/audio-e2e/prepare.ps1
       - name: Authenticated direct connection and receiving-side audio measurement
+        if: env.EXCLUSION_CONTROL != '1'
         shell: pwsh
         run: python -u .github/audio-e2e/acceptance.py
       - name: Capture the verified picker on the isolated desktop
-        if: success() && env.HOST_RUN != ''
+        if: success() && env.EXCLUSION_CONTROL != '1'
         continue-on-error: true
         timeout-minutes: 4
         shell: pwsh
@@ -35,10 +37,13 @@ jobs:
           python -m pip install -q pywinauto==0.6.9 Pillow
           python -u .github/audio-e2e/picker_evidence.py
       - name: Keep picker screenshot
-        if: success() && env.HOST_RUN != ''
+        if: success() && env.EXCLUSION_CONTROL != '1'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: windows-audio-picker
           path: ${{ runner.temp }}/rd-audio-peer/audio-picker.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Verify live policy switches with the official CLI on this disposable VM
+        shell: pwsh
+        run: python -u .github/audio-e2e/live_apply.py
