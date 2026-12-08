@@ -119,7 +119,7 @@ def tones(host, cleanup):
                 f.setparams((1,2,RATE,0,"NONE","not compressed"))
                 for _ in range(600):
                     f.writeframes(sample.tobytes())
-        proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav","-d","qa_output",
+        proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav","--latency-msec=30","-d","qa_output",
                    "--property",f"application.process.binary=rd{label}",
                    "--property",f"application.id=rd.test.{label}",path])
         players[label]=proc
@@ -334,13 +334,32 @@ def run(backend):
                             host.output("pactl","set-sink-volume","qa_output","100%")
                     if phase=="multiple":
                         stop(players["chat"]); launch("chat")
-                        time.sleep(2)
-                        results["excluded_restart"]=levels(peer)
-                        check_filter(results["excluded_restart"],allowed)
                     if phase=="late":
-                        launch("late"); time.sleep(2)
-                        results["allowed_launch"]=levels(peer)
-                        check_filter(results["allowed_launch"],{"late"})
+                        launch("late")
+                    if phase in ("multiple","late"):
+                        label,case=("chat","excluded_restart") if phase=="multiple" else ("late","allowed_launch")
+                        wait_for(lambda:any(v["properties"].get("application.process.binary")=="rd"+label
+                                            for v in inputs(host)),8,"Fixture playback stream was not registered: "+label)
+                        def audible():
+                            return levels(host)[label]>=results["local"][label]*.80
+                        wait_for(audible,10,"Fixture did not become audible at the host sink: "+label)
+                        target=allowed if phase=="multiple" else {"late"}
+                        started=time.monotonic()
+                        attempts=[]
+                        while time.monotonic()-started<14:
+                            value=levels(peer)
+                            attempts.append(value)
+                            for app in set(FREQ)-target:
+                                if value[app]>max(6,results["local"][app]*.05):
+                                    raise RuntimeError(f"{case}: decoded excluded {app}: {value}")
+                            if len(attempts)>=2 and all(not change_errors(v,target) for v in attempts[-2:]):
+                                break
+                        results[case]=attempts[-1]
+                        print("DYNAMIC_PLAYER",case,json.dumps(attempts),flush=True)
+                        if len(attempts)<2 or any(change_errors(v,target) for v in attempts[-2:]):
+                            graph_diagnostics(host,peer)
+                            print("Dynamic source at failure",levels(host),flush=True)
+                            failures.append(case+" did not sustain the expected selected playback")
                 if f":{PORT} " not in socket_state(): raise RuntimeError("Connection lost during measurement")
             for u in [peer,host]:
                 sp.run(["pkill","-u",u.name,"-x","rustdesk"],check=False)
