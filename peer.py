@@ -220,6 +220,22 @@ def run(backend):
         players,launch=tones(host,clean)
         wait_for(lambda:len(inputs(host))==4,10,"Missing host player streams")
         print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
+        def spectra(stage,helper=None):
+            specs=[("local",host,"monitor"),("decoded",peer,"monitor")]
+            if helper: specs.append(("helper",host,helper))
+            with ExitStack() as clean_probes:
+                probes=[]
+                for name,u,src in specs:
+                    args=["/usr/bin/env","OPENBLAS_NUM_THREADS=1","/usr/bin/python3",BASE/"bin/spectrum.py",src]
+                    proc=u.start("spectrum-"+stage+"-"+name,args,stdout=sp.PIPE)
+                    probes.append((name,proc))
+                    clean_probes.callback(stop,proc)
+                for name,proc in probes:
+                    out,_=proc.communicate(timeout=22)
+                    if proc.returncode: raise RuntimeError(f"{stage} spectrum exited {proc.returncode}: {name}")
+                    value=json.loads(out)
+                    results[stage+"_"+name]=value
+                    print("SPECTRUM",stage,name,json.dumps(value),flush=True)
         if featured:
             bridge=BASE/"bin/picker_bridge.py"
             caller=host.start("picker-bridge",["python3",bridge,binary.parent/"lib/librustdesk.so"],stdout=sp.PIPE)
@@ -326,6 +342,22 @@ def run(backend):
                                 raise RuntimeError("Peer restarted during a live policy change")
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
+                    if phase=="single":
+                        spectra("filtered","filtered")
+                        chat=next(v for v in inputs(host) if v["properties"].get("application.process.binary")=="rdchat")
+                        host.output("pactl","set-sink-input-mute",str(chat["index"]),"1")
+                        try:
+                            cli_env=dict(os.environ,LD_LIBRARY_PATH=host.env["LD_LIBRARY_PATH"])
+                            sp.run([str(binary),"--option","audio-excluded-apps",""],cwd=binary.parent,
+                                   env=cli_env,check=True,timeout=12)
+                            time.sleep(4)
+                            spectra("ordinary_three","ordinary")
+                            sp.run([str(binary),"--option","audio-excluded-apps",json.dumps(policy("single"))],
+                                   cwd=binary.parent,env=cli_env,check=True,timeout=12)
+                        finally:
+                            host.output("pactl","set-sink-input-mute",str(chat["index"]),"0")
+                        time.sleep(3)
+                        measured=levels(peer)
                     measured=filtered_control(phase,measured,allowed)
                     results[phase]=measured
                     if phase=="single" and os.environ["HOST_COMMIT"]!="138b2e151abdfc788badcdb795c1fa935b17d318":
@@ -390,6 +422,24 @@ def run(backend):
                 wait_for(lambda:len(inputs(host))==4,10,"Low-latency renderers were not registered")
                 wait_for(lambda:not change_errors(levels(host),set(FREQ)),10,
                          "Low-latency reference tones are not audible at the host")
+                chat=next(v for v in inputs(host) if v["properties"].get("application.process.binary")=="rdchat")
+                host.output("pactl","set-sink-input-mute",str(chat["index"]),"1")
+                old_path=host.env["LD_LIBRARY_PATH"]
+                host.env["LD_LIBRARY_PATH"]=str(STOCK.parent/"lib")
+                try:
+                    with ExitStack() as reference:
+                        official_host=host.start("stock-matched-server",[STOCK,"--server"],cwd=STOCK.parent)
+                        reference.callback(stop,official_host)
+                        wait_for(lambda:f":{PORT} " in sp.check_output(["ss","-lntH"],text=True),25,"Stock control did not listen")
+                        official_peer=peer.start("stock-matched-viewer",[STOCK,"--connect",f"127.0.0.1:{PORT}","--password",password],cwd=STOCK.parent)
+                        reference.callback(stop,official_peer)
+                        wait_for(lambda:bool(inputs(peer)),38,"Stock control did not open playback")
+                        time.sleep(4)
+                        spectra("stock_three")
+                finally:
+                    host.env["LD_LIBRARY_PATH"]=old_path
+                    host.output("pactl","set-sink-input-mute",str(chat["index"]),"0")
+                    for u in [host,peer]: sp.run(["pkill","-u",u.name,"-x","rustdesk"],check=False)
             time.sleep(2)
         results["local_after"]=levels(host)
         assert min(results["local_after"].values())>120

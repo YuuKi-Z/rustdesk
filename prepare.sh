@@ -3,7 +3,7 @@ set -euo pipefail
 [[ "$GITHUB_ACTIONS:$RUNNER_ENVIRONMENT" == "true:github-hosted" ]]
 export DEBIAN_FRONTEND=noninteractive
 install -d -m 0755 /opt/rd-audio/{stock,host,bin}
-install -m 0755 picker_bridge.py picker_ui.py /opt/rd-audio/bin/
+install -m 0755 picker_bridge.py picker_ui.py spectrum.py /opt/rd-audio/bin/
 curl -fsSL --retry 3 --output /opt/rd-audio/stock.deb https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb
 echo '351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f  /opt/rd-audio/stock.deb' | sha256sum -c
 dpkg-deb -x /opt/rd-audio/stock.deb /opt/rd-audio/stock
@@ -18,7 +18,7 @@ else
 fi
 apt-get install --no-install-recommends -y "${backend[@]}" "${distlibs[@]}" pulseaudio-utils \
     dbus-x11 xserver-xorg-core xserver-xorg-video-dummy lightdm lightdm-gtk-greeter \
-    x11-xserver-utils x11-utils xauth xdotool wmctrl at-spi2-core python3-pyatspi python3-pil tesseract-ocr tesseract-ocr-eng xvfb openbox xterm libgl1-mesa-dri libxdo3 \
+    x11-xserver-utils x11-utils xauth xdotool wmctrl at-spi2-core python3-pyatspi python3-pil python3-numpy tesseract-ocr tesseract-ocr-eng xvfb openbox xterm libgl1-mesa-dri libxdo3 \
     libxfixes3 libxcb-shape0 libxcb-randr0 libxcb-xfixes0 libnotify4 libva2 libva-drm2 libva-x11-2 \
     libgstreamer-plugins-base1.0-0 libayatana-appindicator3-1 libsecret-1-0 libglu1-mesa
 if [[ ! -x /usr/bin/pulseaudio ]]; then
