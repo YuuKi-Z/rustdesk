@@ -2,7 +2,7 @@ use hbb_common::{anyhow::bail, ResultType};
 use serde_derive::Deserialize;
 
 #[derive(Debug, PartialEq)]
-pub(super) enum AppPolicy {
+pub(crate) enum AppPolicy {
     All,
     Exclude(Vec<String>),
     Include(Vec<String>),
@@ -26,7 +26,7 @@ struct Selection {
 }
 
 impl AppPolicy {
-    pub(super) fn parse(setting: &str, valid_id: impl Fn(&str) -> bool) -> ResultType<Self> {
+    pub(crate) fn parse(setting: &str, valid_id: impl Fn(&str) -> bool) -> ResultType<Self> {
         if setting.is_empty() {
             return Ok(Self::All);
         }

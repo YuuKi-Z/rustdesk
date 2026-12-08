@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const NAME: &'static str = "audio";
 pub const AUDIO_DATA_SIZE_U8: usize = 960 * 4; // 10ms in 48000 stereo
 static RESTARTING: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static APP_POLICY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 lazy_static::lazy_static! {
@@ -79,7 +79,7 @@ pub fn restart() {
     RESTARTING.store(true, Ordering::SeqCst);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn app_policy_changed() {
     APP_POLICY_GENERATION.fetch_add(1, Ordering::AcqRel);
     restart();
@@ -117,21 +117,18 @@ mod pa_impl {
             hbb_common::sleep(3.).await;
         }
         #[cfg(target_os = "linux")]
-        let mut stream = crate::ipc::connect(1000, "_pa").await?;
+        let policy_generation = APP_POLICY_GENERATION.load(Ordering::Acquire);
+        #[cfg(target_os = "linux")]
+        let mut stream = crate::ipc::pa::Input::open(
+            super::get_audio_input(),
+            Config::get_option(base::config::keys::OPTION_AUDIO_EXCLUDED_APPS),
+        )
+        .await?;
         let mut encoder = AudioEncoder::new(Encoder::new(
             crate::platform::PA_SAMPLE_RATE,
             Stereo,
             LowDelay,
         )?);
-        #[cfg(target_os = "linux")]
-        allow_err!(
-            stream
-                .send(&crate::ipc::Data::Config((
-                    "audio-input".to_owned(),
-                    Some(super::get_audio_input())
-                )))
-                .await
-        );
         #[cfg(target_os = "linux")]
         let zero_audio_frame: Vec<f32> = vec![0.; AUDIO_DATA_SIZE_U8 / 4];
         #[cfg(target_os = "android")]
@@ -147,7 +144,16 @@ mod pa_impl {
                 // The `_pa` peer closing surfaces as `Err` here. Dropping it left the loop polling
                 // a dead socket -- one 0-byte read per poll, ready at once and never `Pending` --
                 // which burned a full core for the rest of the process lifetime.
-                let data = stream.next_raw().await?;
+                // A quiet/stalled helper must not keep a retired policy or an
+                // unsubscribed session alive. Framed reads are cancellation safe.
+                let result = hbb_common::timeout(250, stream.frame()).await;
+                if RESTARTING.load(Ordering::SeqCst)
+                    || policy_generation != APP_POLICY_GENERATION.load(Ordering::Acquire)
+                {
+                    break;
+                }
+                let Ok(data) = result else { continue };
+                let data = data?;
                 if data.len() == 0 {
                     send_f32(&zero_audio_frame, &mut encoder, &sp);
                     continue;
@@ -203,8 +209,10 @@ mod audio_capture;
 mod audio_capture_error;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 mod audio_capture_queue;
-#[cfg(any(windows, test))]
-mod app_policy;
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) mod app_policy;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_capture;
 #[cfg(windows)]
 mod filtered_capture;
 

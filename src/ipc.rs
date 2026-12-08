@@ -15,6 +15,9 @@ pub(crate) mod portable;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "ipc/fs.rs"]
 mod ipc_fs;
+#[cfg(target_os = "linux")]
+#[path = "ipc/pa.rs"]
+pub(crate) mod pa;
 // The DRM/KMS capture producer, the `_drm` channel and its SCM_RIGHTS framing live in their own
 // module, declared the same way as the other pieces of this file, so the opt-in feature adds a
 // bounded, self-contained surface here instead of ~1800 lines in the middle of the shared IPC.
@@ -349,6 +352,15 @@ pub enum SwitchSidesUuidAction {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "t", content = "c")]
 pub enum Data {
+    #[cfg(target_os = "linux")]
+    AudioCaptureStart {
+        version: u32,
+        nonce: String,
+        device: String,
+        policy: String,
+    },
+    #[cfg(target_os = "linux")]
+    AudioCaptureReady { version: u32, nonce: String },
     Login {
         id: i32,
         is_file_transfer: bool,
@@ -819,7 +831,7 @@ pub struct CheckIfRestart {
     stop_service: String,
     rendezvous_servers: Vec<String>,
     audio_input: String,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     audio_excluded_apps: String,
     voice_call_input: String,
     ws: String,
@@ -830,7 +842,7 @@ pub struct CheckIfRestart {
 
 impl CheckIfRestart {
     fn apply_audio_policy(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             let current = Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS);
             if self.audio_excluded_apps != current {
@@ -845,7 +857,7 @@ impl CheckIfRestart {
             stop_service: Config::get_option("stop-service"),
             rendezvous_servers: Config::get_rendezvous_servers(),
             audio_input: Config::get_option("audio-input"),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             audio_excluded_apps: Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS),
             voice_call_input: Config::get_option("voice-call-input"),
             ws: Config::get_option(OPTION_ALLOW_WEBSOCKET),
@@ -1657,83 +1669,22 @@ pub async fn connect_for_uid(
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 pub async fn start_pa() {
-    use crate::audio_service::AUDIO_DATA_SIZE_U8;
-
     match new_listener("_pa").await {
         Ok(mut incoming) => {
-            loop {
-                if let Some(result) = incoming.next().await {
-                    match result {
-                        Ok(stream) => {
-                            let mut stream = Connection::new(stream);
-                            let mut device: String = "".to_owned();
-                            if let Some(Ok(Some(Data::Config((_, Some(x)))))) =
-                                stream.next_timeout2(1000).await
-                            {
-                                device = x;
+            while let Some(result) = incoming.next().await {
+                match result {
+                    Ok(stream) => {
+                        tokio::spawn(async move {
+                            if let Err(err) = pa::serve(Connection::new(stream)).await {
+                                log::warn!("Audio helper connection closed: {err:#}");
                             }
-                            if !device.is_empty() {
-                                device = crate::platform::linux::get_pa_source_name(&device);
-                            }
-                            if device.is_empty() {
-                                device = crate::platform::linux::get_pa_monitor();
-                            }
-                            if device.is_empty() {
-                                continue;
-                            }
-                            let spec = pulse::sample::Spec {
-                                format: pulse::sample::Format::F32le,
-                                channels: 2,
-                                rate: crate::platform::PA_SAMPLE_RATE,
-                            };
-                            log::info!("pa monitor: {:?}", device);
-                            // systemctl --user status pulseaudio.service
-                            let mut buf: Vec<u8> = vec![0; AUDIO_DATA_SIZE_U8];
-                            match psimple::Simple::new(
-                                None,                             // Use the default server
-                                &crate::get_app_name(),           // Our application’s name
-                                pulse::stream::Direction::Record, // We want a record stream
-                                Some(&device),                    // Use the default device
-                                "record",                         // Description of our stream
-                                &spec,                            // Our sample format
-                                None,                             // Use default channel map
-                                None, // Use default buffering attributes
-                            ) {
-                                Ok(s) => loop {
-                                    // A dead pulse handle fails every read at once, so ignoring the
-                                    // error left nothing pacing this loop and it burned a core.
-                                    if let Err(err) = s.read(&mut buf) {
-                                        log::error!("Failed to read audio data:{}", err);
-                                        break;
-                                    }
-                                    {
-                                        let out =
-                                            if buf.iter().filter(|x| **x != 0).next().is_none() {
-                                                vec![]
-                                            } else {
-                                                buf.clone()
-                                            };
-                                        if let Err(err) = stream.send_raw(out.into()).await {
-                                            log::error!("Failed to send audio data:{}", err);
-                                            break;
-                                        }
-                                    }
-                                },
-                                Err(err) => {
-                                    log::error!("Could not create simple pulse: {}", err);
-                                }
-                            }
-                        }
-                        Err(err) => {
-                            log::error!("Couldn't get pa client: {:?}", err);
-                        }
+                        });
                     }
+                    Err(err) => log::warn!("Could not accept audio helper connection: {err}"),
                 }
             }
         }
-        Err(err) => {
-            log::error!("Failed to start pa ipc server: {}", err);
-        }
+        Err(err) => log::error!("Failed to start audio helper IPC: {err}"),
     }
 }
 
