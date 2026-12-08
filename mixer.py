@@ -96,3 +96,22 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     reference=measure('qa_main')
     print('host final mix',reference,flush=True)
     if min(reference.values()) < .015: raise RuntimeError(reference)
+    if os.environ.get('QA_PULSE_BACKEND') == 'pipewire':
+        TONES['native'] = 2800
+        path=root/'native.wav'
+        with wave.open(str(path),'wb') as f:
+            f.setparams((1,2,RATE,0,'NONE',''))
+            buf=array('h',(round(1400*math.sin(2*math.pi*2800*t/RATE)) for t in range(RATE)))
+            for _ in range(30): f.writeframes(buf.tobytes())
+        native=subprocess.Popen(['pw-play','--target','qa_main',str(path)])
+        stack.callback(stop_process,native)
+        time.sleep(.5)
+        rows=json.loads(subprocess.check_output(['pactl','--format=json','list','sink-inputs']))
+        print('native playback properties',
+              [{k:v for k,v in r['properties'].items() if k in ('application.process.binary','application.name','node.name','application.process.id','application.id')} for r in rows],flush=True)
+        names=json.loads(subprocess.check_output([exe,'--list'],text=True))
+        native_names=[name for name in names if name in ('pw-play','pw-cat')]
+        if len(native_names)!=1: raise RuntimeError(('native playback name', names))
+        print('native host reference', measure('qa_main'),flush=True)
+        native_reader=record({'v':2,'mode':'include','apps':native_names})
+        check(native_reader,{'native'},'include native PipeWire program')

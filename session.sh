@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mode="${1:?pass pulse or pipewire}"
+export QA_PULSE_BACKEND="$mode"
 probe_path="$(cd "$(dirname "$0")" && pwd)/mixer.py"
 [[ "$(id -u)" != 0 ]]
 runtime="$(mktemp -d)"
