@@ -22,6 +22,7 @@ void main() {
       () {
     for (final raw in [
       '{"v":3,"mode":"include","apps":["game.exe"]}',
+      '{"v":2,"mode":"include","apps":[],"future":true}',
       '{"v":2,"mode":"include","apps":"game.exe"}',
       '["game.exe","invalid"]',
       r'["C:\\path\\game.exe"]',

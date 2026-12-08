@@ -26,6 +26,7 @@ class ApplicationAudioPolicy {
         entries = value;
         mode = ApplicationAudioMode.exclude;
       } else if (value is Map &&
+          value.length == 3 &&
           value['v'] is int &&
           value['v'] == 2 &&
           value['mode'] == 'include' &&
