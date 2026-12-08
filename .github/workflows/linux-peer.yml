@@ -6,8 +6,8 @@ permissions:
   contents: read
   actions: read
 env:
-  HOST_RUN: ''
-  HOST_COMMIT: ''
+  HOST_RUN: '48119556329'
+  HOST_COMMIT: '138b2e151abdfc788badcdb795c1fa935b17d318'
 jobs:
   receiver:
     if: github.repository == 'YuuKi-Z/rustdesk'
