@@ -1,0 +1,49 @@
+name: Inspect isolated Linux application audio picker
+on:
+  push:
+    branches: [ci/linux-audio-picker]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  picker:
+    if: github.repository == 'YuuKi-Z/rustdesk'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Provision isolated signed-in desktop
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash prepare.sh pulse
+      - name: Verify and extract published test package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: daea1fb7a446cd21d6d9a9e228372aa8ae819a2c
+        run: |
+          set -eu
+          path="$RUNNER_TEMP/rd-picker-package"
+          gh run download 48122651115 --repo "$GITHUB_REPOSITORY" --name "linux-x64-audio-test-$SOURCE" --dir "$path"
+          cd "$path"
+          test "$(cat BUILD-COMMIT.txt)" = "$SOURCE"
+          sha256sum -c debian.sha256
+          sudo dpkg-deb -x rustdesk-*-x86_64.deb /opt/rd-audio/host
+      - name: Open General settings and apply a real audio selection
+        run: |
+          sudo install -m 0755 probe_picker.py /opt/rd-audio/bin/probe_picker.py
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT ip netns exec rd-audio-e2e /usr/bin/python3 -u test_gui_session.py
+      - name: Collect diagnostic UI crops
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: synthetic-navigation-diagnostics
+          path: /opt/rd-audio/picker-*.png
+          if-no-files-found: ignore
+          retention-days: 2
+      - name: Collect verified picker
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-confirmed-picker
+          path: /opt/rd-audio/rd-picker.png
+          if-no-files-found: error
+          retention-days: 7
