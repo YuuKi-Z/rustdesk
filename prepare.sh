@@ -18,7 +18,7 @@ else
 fi
 apt-get install --no-install-recommends -y "${backend[@]}" "${distlibs[@]}" pulseaudio-utils \
     dbus-x11 xserver-xorg-core xserver-xorg-video-dummy lightdm lightdm-gtk-greeter \
-    x11-xserver-utils x11-utils xauth xdotool wmctrl at-spi2-core python3-pyatspi python3-pil xvfb openbox xterm libgl1-mesa-dri libxdo3 \
+    x11-xserver-utils x11-utils xauth xdotool wmctrl at-spi2-core python3-pyatspi python3-pil tesseract-ocr tesseract-ocr-eng xvfb openbox xterm libgl1-mesa-dri libxdo3 \
     libxfixes3 libxcb-shape0 libxcb-randr0 libxcb-xfixes0 libnotify4 libva2 libva-drm2 libva-x11-2 \
     libgstreamer-plugins-base1.0-0 libayatana-appindicator3-1 libsecret-1-0 libglu1-mesa
 if [[ ! -x /usr/bin/pulseaudio ]]; then

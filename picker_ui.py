@@ -1,6 +1,8 @@
 """Capture only a verified Flutter picker from the synthetic host's own X11 window."""
 import os
 from pathlib import Path
+import csv
+import io
 import re
 import subprocess as sp
 import sys
@@ -39,6 +41,35 @@ def click(rect):
     xdo("mousemove", x+w//2,y+h//2,"click",1)
 
 
+def screen_words():
+    # Inspect only this synthetic display. Never log home-screen text or save a
+    # full-screen frame: the only published image is the confirmed dialog crop.
+    frame=ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("L")
+    frame=frame.resize((frame.width*2,frame.height*2),Image.Resampling.BICUBIC if hasattr(Image,"Resampling") else Image.BICUBIC)
+    buf=io.BytesIO()
+    frame.save(buf,format="PNG")
+    tsv=sp.run(["tesseract","stdin","stdout","--psm","11","tsv"],input=buf.getvalue(),
+               stdout=sp.PIPE,stderr=sp.DEVNULL,check=True,timeout=6).stdout.decode()
+    words=[]
+    for row in csv.DictReader(io.StringIO(tsv),delimiter="\t"):
+        word=(row.get("text") or "").strip().lower().strip("|:.,()[]*")
+        if not word: continue
+        x,y,w,h=(int(row[k])//2 for k in ("left","top","width","height"))
+        words.append((word,x,y,w,h))
+    return words
+
+
+def text_rect(rows,phrase):
+    parts=phrase.split()
+    for i in range(len(rows)-len(parts)+1):
+        group=rows[i:i+len(parts)]
+        if [r[0] for r in group]!=parts or max(r[2] for r in group)-min(r[2] for r in group)>14:
+            continue
+        left=min(r[1] for r in group); top=min(r[2] for r in group)
+        return left,top,max(r[1]+r[3] for r in group)-left,max(r[2]+r[4] for r in group)-top
+    return None
+
+
 def await_window():
     for _ in range(30):
         rows=sp.check_output(["wmctrl","-l"],text=True)
@@ -56,13 +87,13 @@ def main():
     time.sleep(1.8)
     geo=dict(s.split("=",1) for s in xdo("getwindowgeometry","--shell",window).splitlines() if "=" in s)
     x,y,w,h=[int(geo[k]) for k in ("X","Y","WIDTH","HEIGHT")]
-    if not named("general"):
+    if not (named("general") or text_rect(screen_words(),"general")):
         settings=named("settings")
         if settings: click(settings)
         else: xdo("mousemove",x+w-113,y+16,"click",1)
         time.sleep(1)
-    for _ in range(18):
-        button=named("application audio")
+    for _ in range(14):
+        button=named("application audio") or text_rect(screen_words(),"application audio")
         if button: break
         xdo("mousemove",x+int(w*.7),y+int(h*.70),"click","--repeat","2",5)
         time.sleep(.3)
@@ -71,10 +102,11 @@ def main():
     click(button)
     time.sleep(1.5)
     # The policy has no remembered selections: fixture labels must come from the live list.
-    labels=[named(s) for s in ("rdgame","rdmusic","apply","cancel")]
+    visible_words=screen_words()
+    labels=[named(s) or text_rect(visible_words,s) for s in ("rdgame","rdmusic","apply","cancel")]
     if not all(labels):
         raise RuntimeError("The modal did not expose its two live fixtures and both action buttons")
-    title=named("application audio")
+    title=named("application audio") or text_rect(visible_words,"application audio")
     a,b,c,d=zip(*labels)
     left=max(x,min(a)-82);top=max(y,min(b)-165)
     right=min(x+w,max(i+k for i,k in zip(a,c))+30)
