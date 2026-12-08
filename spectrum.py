@@ -56,20 +56,20 @@ def helper(policy):
     return b"".join(frames)
 
 
-def monitor():
+def monitor(frames=FRAMES):
     proc=subprocess.Popen(["parec","--raw","--device=qa_output.monitor","--format=float32le",
                            "--channels=2","--rate=48000","--latency-msec=20"],stdout=subprocess.PIPE)
     try:
-        return read_n(proc.stdout,FRAMES*3840)
+        return read_n(proc.stdout,frames*3840)
     finally:
         proc.terminate()
         proc.wait(4)
 
 
-def spectrum(payload):
+def spectrum(payload,warmup=RATE):
     # Hann-windowed, energy-preserving power in +/-80 Hz balances small
     # resampling shifts against the 600 Hz spacing of the test tones.
-    frames=np.frombuffer(payload,dtype="<f4").reshape(-1,2)[RATE:]*32768
+    frames=np.frombuffer(payload,dtype="<f4").reshape(-1,2)[warmup:]*32768
     count=RATE//10
     window=np.hanning(count)
     freq=np.fft.rfftfreq(count,1./RATE)
@@ -83,12 +83,19 @@ def spectrum(payload):
             energy=spectrum[:,abs(freq-hz)<=80]**2
             amp=np.sqrt(energy.sum(axis=1)*4/(count*(window**2).sum()))
             out[app]=[round(float(np.median(peak)),2),round(float(np.median(amp)),2),
-                      round(float(np.percentile(amp,10)),2)]
+                      round(float(np.percentile(amp,10)),2),round(float(amp.max()),2)]
         answer[name]=out
     return answer
 
 
 if __name__=="__main__":
     source=sys.argv[1]
-    pcm=monitor() if source=="monitor" else helper(["rdchat"] if source=="filtered" else [])
-    print(json.dumps(spectrum(pcm)),flush=True)
+    if source=="continuous":
+        secs=int(sys.argv[2])
+        assert 3<=secs<=30
+        stride=RATE*8
+        pcm=monitor((secs+1)*100)
+        print(json.dumps([spectrum(pcm[i*stride:(i+1)*stride],0) for i in range(1,secs+1)]),flush=True)
+    else:
+        pcm=monitor() if source=="monitor" else helper(["rdchat"] if source=="filtered" else [])
+        print(json.dumps(spectrum(pcm)),flush=True)

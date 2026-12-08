@@ -220,9 +220,8 @@ def run(backend):
         players,launch=tones(host,clean)
         wait_for(lambda:len(inputs(host))==4,10,"Missing host player streams")
         print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
-        def spectra(stage,helper=None,local=True):
-            specs=[("decoded",peer,"monitor")]
-            if local: specs.append(("local",host,"monitor"))
+        def spectra(stage,helper=None):
+            specs=[("decoded",peer,"monitor"),("local",host,"monitor")]
             if helper: specs.append(("helper",host,helper))
             with ExitStack() as clean_probes:
                 probes=[]
@@ -231,15 +230,6 @@ def run(backend):
                     proc=u.start("spectrum-"+stage+"-"+name,args,stdout=sp.PIPE)
                     probes.append((name,proc))
                     clean_probes.callback(stop,proc)
-                if backend=="pipewire" and stage in ("remote_only_before","host_monitor_only","second_filtered_only","remote_only_after"):
-                    time.sleep(1.)
-                    nodes=[]
-                    for record in json.loads(host.output("pw-dump")):
-                        if record["type"]!="PipeWire:Interface:Node": continue
-                        p=record.get("info",{}).get("props",{})
-                        nodes.append({k:p[k] for k in ("object.serial","node.name","node.latency","audio.rate","target.object",
-                            "application.process.binary","node.passive","clock.quantum-limit") if k in p})
-                    print("PW_NODE_LATENCY",stage,json.dumps(nodes),flush=True)
                 for name,proc in probes:
                     out,_=proc.communicate(timeout=22)
                     if proc.returncode: raise RuntimeError(f"{stage} spectrum exited {proc.returncode}: {name}")
@@ -289,6 +279,32 @@ def run(backend):
                 attempts.append(levels(peer))
             print("FILTER_WINDOWS",phase,json.dumps(attempts),flush=True)
             return attempts[-1]
+        def sustained_three(stage):
+            args=["/usr/bin/env","OPENBLAS_NUM_THREADS=1","/usr/bin/python3",BASE/"bin/spectrum.py","continuous","14"]
+            proc=peer.start("sustained-"+stage,args,stdout=sp.PIPE)
+            try:
+                out,_=proc.communicate(timeout=25)
+            finally:
+                stop(proc)
+            if proc.returncode: raise RuntimeError(stage+" could not record official viewer playback")
+            windows=json.loads(out)
+            assert len(windows)==14
+            evidence=[[w["M"][app][1] for app in FREQ] for w in windows]
+            print("SUSTAINED_THREE",stage,json.dumps(evidence),flush=True)
+            results[stage]=windows
+            for i,win in enumerate(windows):
+                for channel in ("L","R"):
+                    for app in FREQ:
+                        _,amp,low,high=win[channel][app]
+                        ref=results["local"][app]
+                        if app=="chat":
+                            ok=high<max(6,ref*.05)
+                        else:
+                            ok=ref*.80<=amp<=ref*1.20 and low>=ref*.65
+                        if not ok:
+                            graph_diagnostics(host,peer)
+                            spectra("diagnose_"+stage,"filtered")
+                            raise RuntimeError(f"{stage} second {i+1}, {channel} {app}: {win[channel][app]} vs {ref}")
         def positive_control(phase, first):
             attempts=[first]
             until=time.monotonic()+24
@@ -353,29 +369,24 @@ def run(backend):
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
                     if phase=="single":
-                        # Measure graph effects separately. A second host capture can itself
-                        # change PipeWire scheduling, while a remote monitor cannot.
-                        spectra("remote_only_before",local=False)
-                        spectra("host_monitor_only")
-                        time.sleep(.8)
-                        spectra("remote_only_between",local=False)
-                        spectra("second_filtered_only","filtered",local=False)
-                        time.sleep(.8)
-                        spectra("remote_only_after",local=False)
-                        spectra("filtered","filtered")
-                        chat=next(v for v in inputs(host) if v["properties"].get("application.process.binary")=="rdchat")
-                        host.output("pactl","set-sink-input-mute",str(chat["index"]),"1")
-                        try:
-                            cli_env=dict(os.environ,LD_LIBRARY_PATH=host.env["LD_LIBRARY_PATH"])
-                            sp.run([str(binary),"--option","audio-excluded-apps",""],cwd=binary.parent,
-                                   env=cli_env,check=True,timeout=12)
-                            time.sleep(4)
-                            spectra("ordinary_three","ordinary")
-                            sp.run([str(binary),"--option","audio-excluded-apps",json.dumps(policy("single"))],
+                        sustained_three("three_cold")
+                        cli_env=dict(os.environ,LD_LIBRARY_PATH=host.env["LD_LIBRARY_PATH"])
+                        def apply(rule):
+                            sp.run([str(binary),"--option","audio-excluded-apps",json.dumps(rule)],
                                    cwd=binary.parent,env=cli_env,check=True,timeout=12)
-                        finally:
-                            host.output("pactl","set-sink-input-mute",str(chat["index"]),"0")
+                        apply(policy("include"))
                         time.sleep(3)
+                        filtered_control("pair_before_switch",levels(peer),{"game","music"})
+                        apply(policy("single"))
+                        time.sleep(3)
+                        sustained_three("three_after_switch")
+                        stop(players["late"])
+                        time.sleep(2)
+                        filtered_control("pair_before_relaunch",levels(peer),{"game","music"})
+                        launch("late")
+                        wait_for(lambda:levels(host)["late"]>results["local"]["late"]*.8,10,"Late fixture inaudible locally")
+                        time.sleep(3)
+                        sustained_three("three_after_relaunch")
                         measured=levels(peer)
                     measured=filtered_control(phase,measured,allowed)
                     results[phase]=measured
