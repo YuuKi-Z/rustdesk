@@ -100,6 +100,7 @@ struct Source {
     description: String,
     sink: Option<u32>,
     sink_name: Option<String>,
+    pipewire: bool,
     direct_monitor_gain: Option<[f32; 2]>,
 }
 
@@ -110,11 +111,16 @@ struct Pulse {
 }
 
 impl Pulse {
-    fn connect() -> ResultType<Self> {
-        let mainloop = Mainloop::new().context("Could not allocate PulseAudio mainloop")?;
-        let mut context = Context::new(&mainloop, "RustDesk application audio")
+    fn new_context(mainloop: &Mainloop) -> ResultType<Context> {
+        let mut context = Context::new(mainloop, "RustDesk application audio")
             .context("Could not allocate PulseAudio context")?;
         context.connect(None, ContextFlags::NOAUTOSPAWN, None)?;
+        Ok(context)
+    }
+
+    fn connect() -> ResultType<Self> {
+        let mainloop = Mainloop::new().context("Could not allocate PulseAudio mainloop")?;
+        let context = Self::new_context(&mainloop)?;
         let mut pulse = Self { mainloop, context };
         pulse.wait_until(|p| p.context.get_state() == ContextState::Ready)?;
         Ok(pulse)
@@ -229,14 +235,16 @@ impl Pulse {
             .get_source_info_list(move |item| match item {
                 ListResult::Item(source) => {
                     if let (Some(rows), Some(name)) = (rows.borrow_mut().as_mut(), &source.name) {
+                        let pipewire = source.driver.as_deref() == Some("PipeWire");
                         rows.push(Source {
                             name: name.to_string(),
                             description: source.description.as_deref().unwrap_or("").to_owned(),
                             sink: source.monitor_of_sink,
                             sink_name: source.monitor_of_sink_name.as_deref().map(str::to_owned),
+                            pipewire,
                             // PulseAudio applies monitor source gain to direct streams.
                             // PipeWire taps the playback node upstream of this control.
-                            direct_monitor_gain: if source.driver.as_deref() == Some("PipeWire") {
+                            direct_monitor_gain: if pipewire {
                                 if source.mute {
                                     Some([0.; 2])
                                 } else {
@@ -299,14 +307,43 @@ pub(crate) fn list_monitor_descriptions() -> ResultType<Vec<String>> {
         .collect())
 }
 
+// PipeWire-Pulse can defer an entire recording stream while any other stream
+// has an outbound message on the same client. Give each application tap a
+// separate connection, while dispatching all of them on the mixer's mainloop.
+struct TapContext(Context);
+
+impl TapContext {
+    fn connect(pulse: &mut Pulse) -> ResultType<Self> {
+        let context = Self(Pulse::new_context(&pulse.mainloop)?);
+        pulse.wait_until(|_| {
+            matches!(
+                context.0.get_state(),
+                ContextState::Ready | ContextState::Failed | ContextState::Terminated
+            )
+        })?;
+        if context.0.get_state() != ContextState::Ready {
+            bail!("Could not connect application recording context");
+        }
+        Ok(context)
+    }
+}
+
+impl Drop for TapContext {
+    fn drop(&mut self) {
+        self.0.disconnect();
+    }
+}
+
 struct Recording {
+    // Release the stream before its dedicated PipeWire-Pulse context.
     stream: Stream,
+    _tap_context: Option<TapContext>,
     application: String,
     queued: VecDeque<f32>,
 }
 
 impl Recording {
-    fn new(context: &mut Context, monitor: &str, playback: Playback) -> ResultType<Self> {
+    fn new(pulse: &mut Pulse, monitor: &str, playback: Playback, pipewire: bool) -> ResultType<Self> {
         let mut properties = Proplist::new().context("Could not allocate stream properties")?;
         // PipeWire must leave a lost target disconnected while the server processes its removal.
         for key in ["node.dont-fallback", "node.dont-reconnect"] {
@@ -318,6 +355,15 @@ impl Recording {
             format: Format::F32le,
             channels: 2,
             rate: 48_000,
+        };
+        let mut tap_context = if pipewire {
+            Some(TapContext::connect(pulse)?)
+        } else {
+            None
+        };
+        let context = match &mut tap_context {
+            Some(tap) => &mut tap.0,
+            None => &mut pulse.context,
         };
         let mut stream =
             Stream::new_with_proplist(context, "Shared application", &spec, None, &mut properties)
@@ -338,6 +384,7 @@ impl Recording {
         )?;
         Ok(Self {
             stream,
+            _tap_context: tap_context,
             application: playback.application,
             queued: VecDeque::with_capacity(QUEUE_LIMIT),
         })
@@ -475,7 +522,7 @@ impl Mixer {
             }
         });
         for (id, playback) in playbacks {
-            match Recording::new(&mut self.pulse.context, &self.monitor, playback) {
+            match Recording::new(&mut self.pulse, &self.monitor, playback, source.pipewire) {
                 Ok(recording) => {
                     self.recordings.insert(id, recording);
                 }
