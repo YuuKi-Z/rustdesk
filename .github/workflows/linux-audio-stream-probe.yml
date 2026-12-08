@@ -1,7 +1,7 @@
-name: Isolated Linux playback stream monitor
+name: Test RustDesk application audio mixer
 on:
   push:
-    branches: [ci/linux-audio-stream-probe]
+    branches: [ci/linux-audio-mixer]
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,9 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils ${{ matrix.packages }}
+          sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
+      - name: Compile the production mixer against the client dependency
+        run: cargo build --manifest-path fixture/Cargo.toml --release
       - name: Check independent PCM and unchanged mixed output
         shell: bash
         run: dbus-run-session -- bash session.sh ${{ matrix.backend }}

@@ -1,0 +1,11 @@
+[package]
+name = "audio-mixer-probe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+serde = "1"
+serde_json = "1"
+serde_derive = "1"
+pulse = { package = "libpulse-binding", version = "=2.28.1" }

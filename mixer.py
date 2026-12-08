@@ -1,0 +1,87 @@
+from array import array
+from contextlib import ExitStack
+from pathlib import Path
+import json
+import math
+import os
+import select
+import shutil
+import subprocess
+import tempfile
+import time
+import wave
+from stream_monitor import measure, stop_process, RATE, TONES
+
+exe = Path(__file__).resolve().parent / 'fixture' / 'target' / 'release' / 'audio-mixer-probe'
+TONES['late'] = 2300
+def player(root, label):
+    bin = root / ('rd' + label)
+    if not bin.exists():
+        shutil.copy('/usr/bin/paplay', bin)
+    wav = root / (label + '.wav')
+    if not wav.exists():
+        buf = array('h', (round(1400 * math.sin(2 * math.pi * TONES[label] * t / RATE)) for t in range(RATE)))
+        with wave.open(str(wav),'wb') as f:
+            f.setparams((1,2,RATE,0,'NONE',''))
+            for _ in range(60): f.writeframes(buf.tobytes())
+    return subprocess.Popen([bin, '--playback', '--file-format=wav', '--device', 'qa_main', str(wav)])
+
+def check(rec, wanted, phase):
+    # Drain the finite kernel pipe, then measure audio produced after the change.
+    os.set_blocking(rec.stdout.fileno(), False)
+    while True:
+        try:
+            if not os.read(rec.stdout.fileno(), 65536): raise RuntimeError('recorder closed')
+        except BlockingIOError: break
+    buf = bytearray()
+    deadline = time.monotonic() + 5
+    while len(buf) < 2 * 4 * RATE:
+        if time.monotonic() >= deadline or not select.select([rec.stdout],[],[],2)[0]: raise TimeoutError(phase)
+        chunk = os.read(rec.stdout.fileno(), 65536)
+        if not chunk: raise RuntimeError('recorder closed')
+        buf.extend(chunk)
+    data = array('f')
+    data.frombytes(buf[-(RATE // 5 * 8):])
+    mono = data[::2]
+    rms = math.sqrt(sum(x*x for x in mono)/len(mono))
+    def level(hz):
+        re = sum(s*math.cos(2*math.pi*hz*i/RATE) for i,s in enumerate(mono))
+        im = sum(s*math.sin(2*math.pi*hz*i/RATE) for i,s in enumerate(mono))
+        return 2*math.hypot(re, im)/len(mono)
+    levels = {label:round(level(freq),5) for label,freq in TONES.items()}
+    print(phase,levels,'rms',round(rms,5), flush=True)
+    for k,value in levels.items():
+        if not ((value > .018) if k in wanted else (value < .001)): raise RuntimeError((phase, k, value))
+    if not wanted and rms > .001: raise RuntimeError(('silence', rms))
+
+with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+    root=Path(temp)
+    def start(label):
+        p=player(root,label)
+        stack.callback(stop_process,p)
+        return p
+    start('game'); start('chat'); music=start('music')
+    time.sleep(.6)
+    print('applications',subprocess.check_output([exe,'--list'],text=True),flush=True)
+    def record(rule):
+        p=subprocess.Popen([exe,json.dumps(rule)],stdout=subprocess.PIPE)
+        stack.callback(stop_process,p)
+        return p
+    inc=record({'v':2,'mode':'include','apps':['rdgame','rdmusic']})
+    check(inc,{'game','music'},'include two')
+    start('late')
+    check(inc,{'game','music'},'new unselected player')
+    stop_process(music)
+    check(inc,{'game'},'selected player exited')
+    music=start('music')
+    check(inc,{'game','music'},'selected player relaunched')
+    stop_process(inc)
+    exc=record(['rdchat','rdmusic'])
+    check(exc,{'game','late'},'exclude two')
+    stop_process(exc)
+    empty=record({'v':2,'mode':'include','apps':[]})
+    check(empty,set(),'include empty')
+    stop_process(empty)
+    reference=measure('qa_main')
+    print('host final mix',reference,flush=True)
+    if min(reference.values()) < .015: raise RuntimeError(reference)
