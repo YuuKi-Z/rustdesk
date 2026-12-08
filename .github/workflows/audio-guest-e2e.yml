@@ -6,9 +6,9 @@ permissions:
   contents: read
   actions: read
 env:
-  EXCLUSION_CONTROL: '1'
-  HOST_RUN: '48105882008'
-  HOST_COMMIT: 0db1136e2d757f24201e9e10b4923137b1a283bd
+  EXCLUSION_CONTROL: '0'
+  HOST_RUN: '48115665524'
+  HOST_COMMIT: 599588271e97f0d05772ca8ba80a3776c6a3039d
 jobs:
   peer:
     if: github.repository == 'YuuKi-Z/rustdesk'

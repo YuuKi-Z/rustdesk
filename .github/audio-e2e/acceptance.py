@@ -60,10 +60,18 @@ def tones(qa):
     return players
 
 
-def measure(qa, proc, phase, expect_silence=False):
+def measure(qa, proc, phase, expect_silence=False, on_capture=None, peak_limits=None):
     wavefile = qa / f"{phase}-viewer.wav"
-    out = subprocess.run([os.environ["QA_METER"], str(proc.pid), "includetree", wavefile],
-                         check=True, timeout=25, capture_output=True, text=True).stdout
+    with subprocess.Popen([os.environ["QA_METER"], str(proc.pid), "includetree", wavefile],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as meter:
+        if on_capture:
+            time.sleep(3)
+            if meter.poll() is not None:
+                raise RuntimeError("Capture stopped before the fixture could launch")
+            on_capture()
+        out, _ = meter.communicate(timeout=25)
+        if meter.returncode:
+            raise RuntimeError("Independent WASAPI meter failed")
     if "Capturing 10 seconds" not in out or "Finished." not in out:
         raise RuntimeError("Independent WASAPI meter did not complete its capture")
     with wave.open(str(wavefile), "rb") as sound:
@@ -83,6 +91,11 @@ def measure(qa, proc, phase, expect_silence=False):
         levels = [abs(sum(x*w for x,w in zip(buf[start:start+n],kernel)))*4/n
                   for start in range(start_at, len(buf)-n, n)]
         result[label] = round(statistics.median(levels), 2) if levels else 0
+        if peak_limits and label in peak_limits:
+            peak = max(levels, default=0)
+            print(json.dumps({"phase": phase, "tone": label, "maximum_window_magnitude": round(peak, 2)}))
+            if peak > peak_limits[label]:
+                raise RuntimeError(f"An unselected tone appeared during startup: {label}")
     if expect_silence:
         retained = buf[start_at:]
         rms = (sum(v*v for v in retained)/len(retained))**.5 if retained else 0
@@ -189,9 +202,10 @@ def run():
                     check_filter(result, allowed)
                     if phase != "empty":
                         name = "late" if phase == "include" else "game"
-                        players[name] = start_tone(qa, name)
-                        time.sleep(2)
-                        after = measure(qa, v, phase + "-started")
+                        def launch():
+                            players[name] = start_tone(qa, name)
+                        peak_limits = {name: report["baseline"][name] * .12} if phase == "include" else None
+                        after = measure(qa, v, phase + "-started", on_capture=launch, peak_limits=peak_limits)
                         print(json.dumps({"phase":phase+"-started","stock_pid":v.pid,"received_magnitudes":after}))
                         check_filter(after, allowed if phase == "include" else ["game"])
                     assert session()

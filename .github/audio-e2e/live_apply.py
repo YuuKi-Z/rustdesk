@@ -90,7 +90,8 @@ def main():
                 assert result[name] > min(50,reference[name]*.3), f"Expected {name} in {phase}"
             for name in HZ.keys()-allowed:
                 assert result[name] < max(5,reference[name]*.12), f"Unexpected {name} in {phase}"
-        print("Official CLI switched all/exclude/include/silence and back on the same authenticated connection.")
+        tested = "all/exclude" if os.environ.get("EXCLUSION_CONTROL") == "1" else "all/include/exclude/silence"
+        print(f"Official CLI switched {tested} and back on the same authenticated connection.")
     finally:
         kill(viewer)
         for player in players.values(): kill(player)
