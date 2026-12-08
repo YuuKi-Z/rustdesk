@@ -195,6 +195,8 @@ mod audio_capture;
 mod audio_capture_error;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 mod audio_capture_queue;
+#[cfg(windows)]
+mod filtered_capture;
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 mod cpal_impl {
@@ -223,7 +225,8 @@ mod cpal_impl {
     }
 
     struct ActiveCaptureStream {
-        stream: Option<Box<dyn StreamTrait>>,
+        // Both capture backends stop producing PCM on drop, before the encoder is joined.
+        stream: Option<Box<dyn std::any::Any>>,
         format: Arc<Message>,
         _encoder_worker: audio_capture_queue::CaptureEncoderWorker,
         errors: CaptureErrorHandler,
@@ -473,6 +476,26 @@ mod cpal_impl {
 
     fn play(sp: &GenericService) -> ResultType<ActiveCaptureStream> {
         use cpal::SampleFormat::*;
+        #[cfg(windows)]
+        if super::get_audio_input().is_empty() {
+            if let Some(names) = filtered_capture::configured_names()? {
+                let config = audio_capture_queue::CaptureEncoderConfig {
+                    sample_rate: 48000,
+                    encode_channel: Stereo,
+                    max_packet_samples: 960,
+                };
+                let (sender, encoder_worker) =
+                    audio_capture_queue::start_capture_encoder(config, sp.clone())?;
+                let errors = CaptureErrorHandler::default();
+                let stream = filtered_capture::Stream::start(names, sender, errors.clone())?;
+                return Ok(ActiveCaptureStream {
+                    stream: Some(Box::new(stream)),
+                    format: Arc::new(create_format_msg(48000, 2)),
+                    _encoder_worker: encoder_worker,
+                    errors,
+                });
+            }
+        }
         let (device, config) = get_device()?;
         let sp = sp.clone();
         // Sample rate must be one of 8000, 12000, 16000, 24000, or 48000.

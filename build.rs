@@ -8,6 +8,15 @@ fn build_windows() {
         println!("cargo:rerun-if-changed=flutter/windows/runner/service_control.h");
     }
     build.file(file).file(file2).compile("windows");
+    let filtered_audio = "src/platform/windows_filtered_audio.cpp";
+    cc::Build::new()
+        .cpp(true)
+        .std("c++17")
+        .flag_if_supported("/EHsc")
+        .file(filtered_audio)
+        .compile("filtered_audio");
+    println!("cargo:rerun-if-changed={}", filtered_audio);
+    println!("cargo:rustc-link-lib=ole32");
     println!("cargo:rustc-link-lib=WtsApi32");
     println!("cargo:rerun-if-changed={}", file);
     println!("cargo:rerun-if-changed={}", file2);

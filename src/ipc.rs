@@ -819,6 +819,8 @@ pub struct CheckIfRestart {
     stop_service: String,
     rendezvous_servers: Vec<String>,
     audio_input: String,
+    #[cfg(windows)]
+    audio_excluded_apps: String,
     voice_call_input: String,
     ws: String,
     disable_udp: String,
@@ -832,6 +834,8 @@ impl CheckIfRestart {
             stop_service: Config::get_option("stop-service"),
             rendezvous_servers: Config::get_rendezvous_servers(),
             audio_input: Config::get_option("audio-input"),
+            #[cfg(windows)]
+            audio_excluded_apps: Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS),
             voice_call_input: Config::get_option("voice-call-input"),
             ws: Config::get_option(OPTION_ALLOW_WEBSOCKET),
             disable_udp: Config::get_option(keys::OPTION_DISABLE_UDP),
@@ -861,7 +865,11 @@ impl Drop for CheckIfRestart {
             }
             RendezvousMediator::restart();
         }
-        if self.audio_input != Config::get_option("audio-input") {
+        let audio_changed = self.audio_input != Config::get_option("audio-input");
+        #[cfg(windows)]
+        let audio_changed =
+            audio_changed || self.audio_excluded_apps != Config::get_option(keys::OPTION_AUDIO_EXCLUDED_APPS);
+        if audio_changed {
             crate::audio_service::restart();
         }
         if self.voice_call_input != Config::get_option("voice-call-input") {
