@@ -30,7 +30,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
       - name: Compile the production mixer against the client dependency
-        run: cargo build --manifest-path fixture/Cargo.toml --release
+        env:
+          SOURCE_COMMIT: daea1fb7a446cd21d6d9a9e228372aa8ae819a2c
+        run: |
+          git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
+          for path in app_policy.rs linux_capture.rs; do
+            git show "$SOURCE_COMMIT:src/server/audio_service/$path" > "fixture/src/$path"
+          done
+          cargo test --manifest-path fixture/Cargo.toml --release
+          cargo build --manifest-path fixture/Cargo.toml --release
       - name: Check independent PCM and unchanged mixed output
         shell: bash
         run: dbus-run-session -- bash session.sh ${{ matrix.backend }}

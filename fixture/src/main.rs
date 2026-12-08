@@ -1,6 +1,10 @@
 extern crate self as hbb_common;
 pub use anyhow;
 pub type ResultType<T> = anyhow::Result<T>;
+#[macro_export]
+macro_rules! throttled_log {
+    ($interval:expr, $level:ident, $($arg:tt)+) => { eprintln!($($arg)+) };
+}
 mod app_policy;
 mod linux_capture;
 use std::{io::{self, Write}, thread, time::{Duration, Instant}};
