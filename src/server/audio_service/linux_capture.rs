@@ -326,7 +326,9 @@ impl Recording {
         stream.set_monitor_stream(playback.index)?;
         let buffer = BufferAttr {
             maxlength: (QUEUE_LIMIT * 4) as u32,
-            fragsize: (FRAME * 4) as u32,
+            // Request 20 ms per application tap. The mixer drains the queue
+            // in 10 ms output frames even when the server delivers a larger block.
+            fragsize: (2 * FRAME * std::mem::size_of::<f32>()) as u32,
             tlength: u32::MAX,
             minreq: u32::MAX,
             prebuf: u32::MAX,
