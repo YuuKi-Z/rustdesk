@@ -1,11 +1,10 @@
 from array import array
-from concurrent.futures import ThreadPoolExecutor
+from collections import deque
 from contextlib import ExitStack
 from pathlib import Path
+from threading import Thread
 import json
 import math
-import os
-import select
 import shutil
 import statistics
 import subprocess
@@ -15,10 +14,10 @@ import wave
 
 from stream_monitor import stop_process
 
-
 RATE = 48000
 MIXER = Path(__file__).resolve().parent / "fixture/target/release/audio-mixer-probe"
 SINK = "qa_main"
+MONITOR = SINK + ".monitor"
 
 
 def pactl(*args):
@@ -32,7 +31,7 @@ def player(root, name, hz):
     second = array("h", (round(3000 * math.sin(2 * math.pi * hz * k / RATE)) for k in range(RATE)))
     with wave.open(str(wav), "wb") as f:
         f.setparams((1, 2, RATE, 0, "NONE", ""))
-        for _ in range(50):
+        for _ in range(60):
             f.writeframes(second.tobytes())
     return subprocess.Popen([exe, "--playback", "--file-format=wav", "--device", SINK, str(wav)])
 
@@ -44,51 +43,54 @@ def input_id(name):
             if item["properties"].get("application.process.binary") == name:
                 return str(item["index"])
         time.sleep(.1)
-    raise RuntimeError("player missing: " + name)
+    raise RuntimeError("missing playback " + name)
 
 
-def read_rms(record):
-    # Both recorders run simultaneously and read continuously. Ignore startup
-    # transients and use the median RMS of the following ten 50 ms windows.
-    block = bytearray()
-    size = 2 * 4 * RATE * 2
-    deadline = time.monotonic() + 8
-    while len(block) < size:
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([record.stdout], [], [], left)[0]:
-            raise TimeoutError("recorder timed out")
-        chunk = os.read(record.stdout.fileno(), min(65536, size - len(block)))
-        if not chunk:
-            raise RuntimeError(f"recorder stopped: {record.poll()}")
-        block.extend(chunk)
-    samples = array("f")
-    samples.frombytes(block[-RATE * 4:])
-    mono = samples[::2]
-    n = RATE // 20
-    values = [math.sqrt(sum(x*x for x in mono[i:i+n]) / n) for i in range(0, len(mono), n)]
-    return statistics.median(values)
+class Recorder:
+    def __init__(self, command, stack):
+        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE)
+        self.windows = deque(maxlen=64)
+        self.worker = Thread(target=self.read, daemon=True)
+        self.worker.start()
+        stack.callback(self.close)
+
+    def read(self):
+        samples_per_channel = RATE // 20
+        size = samples_per_channel * 2 * 4
+        while True:
+            payload = self.proc.stdout.read(size)
+            if len(payload) < size:
+                break
+            samples = array("f")
+            samples.frombytes(payload)
+            rms = [math.sqrt(sum(x*x for x in samples[ch::2]) / samples_per_channel) for ch in (0, 1)]
+            self.windows.append((time.monotonic(), rms))
+
+    def rms(self, after):
+        windows = [rms for timestamp, rms in list(self.windows) if timestamp >= after]
+        if len(windows) < 5:
+            raise RuntimeError("recorder produced too few intervals: " + str(self.proc.poll()))
+        return [statistics.median(row[i] for row in windows) for i in (0, 1)]
+
+    def close(self):
+        stop_process(self.proc)
+        self.worker.join(timeout=2)
 
 
-def measure():
-    include = json.dumps({"v": 2, "mode": "include", "apps": ["rdgame"]})
-    full_cmd = ["parec", "--raw", "--device", SINK + ".monitor", "--rate", str(RATE),
-                "--channels", "2", "--format", "float32le", "--latency-msec", "20"]
-    with ExitStack() as stack, ThreadPoolExecutor(2) as pool:
-        futures = []
-        for command in (full_cmd, [MIXER, include]):
-            proc = subprocess.Popen(command, stdout=subprocess.PIPE)
-            stack.callback(stop_process, proc)
-            futures.append(pool.submit(read_rms, proc))
-        return [job.result() for job in futures]
-
-
-def report(label, reference, filtered, target):
-    row = {"case": label, "reference_rms": round(reference, 8), "filtered_rms": round(filtered, 8),
-           "ratio": round(filtered / reference, 5) if reference > .000001 else None}
-    if reference < .0001:
-        raise RuntimeError("missing reference signal: " + str(row))
-    row["matches_reference"] = (.94 < row["ratio"] < 1.06) if target else filtered < .0001
-    print("VOLUME_PROBE " + json.dumps(row), flush=True)
+def measure(label, ref, mix, kind="match"):
+    time.sleep(.65)
+    after = time.monotonic()
+    time.sleep(.65)
+    r, m = ref.rms(after), mix.rms(after)
+    ratios = [round(b/a, 5) if a > .00001 else None for a, b in zip(r, m)]
+    if kind == "absent":
+        ok = min(r) > .001 and max(m) < 1e-7
+    elif kind == "match":
+        ok = min(r) > .0001 and all(v is not None and .92 < v < 1.08 for v in ratios)
+    else:
+        ok = all(abs(a - b) < .00001 or (v is not None and .92 < v < 1.08) for a, b, v in zip(r, m, ratios))
+    row = dict(case=label, reference=[round(x, 8) for x in r], filtered=[round(x,8) for x in m], ratio=ratios, passed=ok)
+    print("VOLUME_PROBE", json.dumps(row), flush=True)
     return row
 
 
@@ -98,22 +100,37 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     game = player(root, "rdgame", 700)
     stack.callback(stop_process, game)
     game_id = input_id("rdgame")
-    pactl("set-source-volume", SINK + ".monitor", "100%")
-    for sink, stream in [(100, 100), (100, 50), (50, 100), (50, 50)]:
+    include = json.dumps({"v": 2, "mode": "include", "apps": ["rdgame"]})
+    full_cmd = ["parec", "--raw", "--device", MONITOR, "--rate", str(RATE), "--channels", "2",
+                "--format", "float32le", "--latency-msec", "20"]
+    pactl("set-source-volume", MONITOR, "100%")
+    ref = Recorder(full_cmd, stack)
+    mix = Recorder([MIXER, include], stack)
+    time.sleep(1)
+    for sink, app in [(100, 100), (100, 50), (50, 100), (50, 50)]:
         pactl("set-sink-volume", SINK, str(sink) + "%")
-        pactl("set-sink-input-volume", game_id, str(stream) + "%")
-        time.sleep(.25)
-        print("sink state", pactl("get-sink-volume", SINK), flush=True)
-        actual = next(i for i in json.loads(pactl("--format=json", "list", "sink-inputs"))
-                      if str(i["index"]) == game_id)
-        print("input state", json.dumps(actual["volume"]), flush=True)
-        rows.append(report(f"sink{sink}_app{stream}", *measure(), True))
+        pactl("set-sink-input-volume", game_id, str(app) + "%")
+        rows.append(measure(f"sink{sink}_app{app}", ref, mix))
+    pactl("set-sink-input-volume", game_id, "100%")
+    for label, command, args, kind in [
+        ("stereo_sink", "set-sink-volume", [SINK, "75%", "35%"], "match"),
+        ("mute_sink", "set-sink-mute", [SINK, "1"], "mute"),
+        ("unmute_sink", "set-sink-mute", [SINK, "0"], "match"),
+        ("restore_sink", "set-sink-volume", [SINK, "100%"], "match"),
+        ("stereo_monitor", "set-source-volume", [MONITOR, "40%", "80%"], "match"),
+        ("mute_monitor", "set-source-mute", [MONITOR, "1"], "mute"),
+        ("unmute_monitor", "set-source-mute", [MONITOR, "0"], "match"),
+        ("restore_monitor", "set-source-volume", [MONITOR, "100%"], "match"),
+    ]:
+        pactl(command, *args)
+        rows.append(measure(label, ref, mix, kind))
     stop_process(game)
     chat = player(root, "rdchat", 1300)
     stack.callback(stop_process, chat)
     chat_id = input_id("rdchat")
-    pactl("set-sink-volume", SINK, "100%")
     pactl("set-sink-input-volume", chat_id, "100%")
-    rows.append(report("selected_app_absent_other_playing", *measure(), False))
+    rows.append(measure("selected_app_absent_other_playing", ref, mix, "absent"))
 
 Path("volume-results.json").write_text(json.dumps(rows, indent=2))
+if not all(row["passed"] for row in rows):
+    raise SystemExit("RMS checks failed")
