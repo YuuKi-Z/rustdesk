@@ -129,7 +129,24 @@ jobs:
         with:
           path: /opt/artifacts/rd-rust-deps.tar.gz
           key: rd-linux-rust175-v1-${{ hashFiles('Cargo.lock', 'vcpkg.json') }}
+      - name: Run integrated Rust audio tests on Ubuntu 22.04
+        if: contains(github.event.head_commit.message, '[linux audio unit tests]')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y clang libclang-dev libasound2-dev libunwind-dev \
+            libvdpau-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libayatana-appindicator3-dev libpulse-dev libxcb-randr0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev \
+            ninja-build nasm
+          export DRMTAP_PREBUILT_DIR="$PWD/third_party/libdrmtap/build-pkg"
+          cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake ipc::pa::tests -- --nocapture | tee /tmp/audio-ipc-tests.txt
+          grep -F 'a_legacy_helper_streaming_the_whole_sink_is_rejected ... ok' /tmp/audio-ipc-tests.txt
+          grep -F 'typed_acknowledgment_is_required ... ok' /tmp/audio-ipc-tests.txt
+          cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake app_policy::tests -- --nocapture | tee /tmp/audio-policy-tests.txt
+          grep -F 'legacy_and_versioned_modes_have_distinct_empty_semantics ... ok' /tmp/audio-policy-tests.txt
       - name: Build rustdesk
+        if: ${{ !contains(github.event.head_commit.message, '[linux audio unit tests]') }}
         uses: rustdesk-org/run-on-arch-action@d3fcfbb632b84cf7f6bc772bfaaa2c2f4f8789a8
         id: vcpkg
         with:
@@ -223,15 +240,6 @@ jobs:
               # changed workspace source file when two test runs overlap.
               git ls-files -z | xargs -0 -r touch -c --
               git submodule foreach --recursive 'git ls-files -z | xargs -0 -r touch -c --'
-            fi
-            if [[ "${{ contains(github.event.head_commit.message, '[linux audio unit tests]') }}" == 'true' ]]; then
-              set -eo pipefail
-              cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake ipc::pa::tests -- --nocapture | tee /tmp/audio-ipc-tests.txt
-              grep -F 'a_legacy_helper_streaming_the_whole_sink_is_rejected ... ok' /tmp/audio-ipc-tests.txt
-              grep -F 'typed_acknowledgment_is_required ... ok' /tmp/audio-ipc-tests.txt
-              cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake app_policy::tests -- --nocapture | tee /tmp/audio-policy-tests.txt
-              grep -F 'legacy_and_versioned_modes_have_distinct_empty_semantics ... ok' /tmp/audio-policy-tests.txt
-              exit 0
             fi
             cargo build --locked --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake --release
             if [ ! -f /opt/artifacts/rd-rust-deps.tar.gz ]; then
