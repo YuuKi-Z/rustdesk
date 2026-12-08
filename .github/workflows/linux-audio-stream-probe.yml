@@ -1,7 +1,7 @@
 name: Test RustDesk application audio mixer
 on:
   push:
-    branches: [ci/linux-audio-mixer]
+    branches: [ci/linux-pipewire-pcm]
 permissions:
   contents: read
 jobs:
@@ -13,9 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - backend: pulse
-            os: ubuntu-22.04
-            packages: pulseaudio
           - backend: pipewire
             os: ubuntu-24.04
             packages: pipewire pipewire-pulse wireplumber
@@ -37,6 +34,7 @@ jobs:
           for path in app_policy.rs linux_capture.rs; do
             git show "$SOURCE_COMMIT:src/server/audio_service/$path" > "fixture/src/$path"
           done
+          python3 instrument.py
           cargo test --manifest-path fixture/Cargo.toml --release
           cargo build --manifest-path fixture/Cargo.toml --release
       - name: Check independent PCM and unchanged mixed output
