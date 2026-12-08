@@ -133,6 +133,9 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
         stack.callback(stop_process,native)
         time.sleep(.5)
         rows=json.loads(subprocess.check_output(['pactl','--format=json','list','sink-inputs']))
+        clients=json.loads(subprocess.check_output(['pactl','--format=json','list','clients']))
+        print('native owner properties',[(row['index'],row['properties'].get('application.name'),row['properties'].get('application.process.binary'),row['properties'].get('application.process.id')) for row in clients],flush=True)
+        print('playback owners',[(row['index'],row.get('client'),row['properties'].get('application.name')) for row in rows],flush=True)
         print('native playback properties',
               [{k:v for k,v in r['properties'].items() if k in ('application.process.binary','application.name','node.name','application.process.id','application.id')} for r in rows],flush=True)
         names=json.loads(subprocess.check_output([exe,'--list'],text=True))
