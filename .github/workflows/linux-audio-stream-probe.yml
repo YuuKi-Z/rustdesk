@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
       - name: Compile the production mixer against the client dependency
         env:
-          SOURCE_COMMIT: a4c35650320792459ebdb8feba10c847959682dc
+          SOURCE_COMMIT: eb1b6b56138f9e86417fe277459da0b7c9b868a4
         run: |
           git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
           for path in app_policy.rs linux_capture.rs; do
