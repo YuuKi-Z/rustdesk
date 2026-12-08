@@ -30,7 +30,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
       - name: Compile the production mixer against the client dependency
-        run: cargo build --manifest-path fixture/Cargo.toml --release
+        run: |
+          cargo test --manifest-path fixture/Cargo.toml --release
+          cargo build --manifest-path fixture/Cargo.toml --release
       - name: Measure matched system-monitor and filtered-stream RMS
         shell: bash
         run: dbus-run-session -- bash session.sh ${{ matrix.backend }}

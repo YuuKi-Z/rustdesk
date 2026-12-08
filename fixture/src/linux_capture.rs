@@ -75,6 +75,25 @@ fn software_sink_gain(sink: &SinkInfo<'_>) -> Option<[f32; 2]> {
     stereo_gain(sink.volume, &sink.channel_map)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pulse::volume::Volume;
+
+    #[test]
+    fn output_gain_matches_channel_positions_and_uses_linear_amplitude() {
+        let mut reversed = Map::default();
+        reversed.init_stereo().get_mut().swap(0, 1);
+        let mut volume = ChannelVolumes::default();
+        volume.reset(2);
+        volume.get_mut()[0] = Volume(Volume::NORMAL.0 / 2);
+        let [left, right] = stereo_gain(volume, &reversed).unwrap();
+        assert!((left - 1.).abs() < 1e-6);
+        assert!((right - 0.125).abs() < 1e-6);
+        assert!(stereo_gain(volume, &Map::default()).is_none());
+    }
+}
+
 #[derive(Clone)]
 struct Source {
     name: String,
