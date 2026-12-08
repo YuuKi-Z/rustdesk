@@ -21,6 +21,7 @@ fn main() -> ResultType<()> {
         for (b,s) in bytes.chunks_exact_mut(4).zip(buf) { b.copy_from_slice(&s.to_le_bytes()); }
         out.write_all(&bytes)?;
         deadline+=Duration::from_millis(10);
+        deadline=deadline.max(Instant::now());
         thread::sleep(deadline.saturating_duration_since(Instant::now()));
     }
 }

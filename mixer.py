@@ -1,5 +1,6 @@
 from array import array
 from contextlib import ExitStack
+from collections import deque
 from pathlib import Path
 import json
 import math
@@ -8,6 +9,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import wave
 from stream_monitor import measure, stop_process, RATE, TONES
@@ -27,16 +29,11 @@ def player(root, label):
     return subprocess.Popen([bin, '--playback', '--file-format=wav', '--latency-msec=30', '--device', 'qa_main', str(wav)])
 
 def check(rec, wanted, phase):
-    # Every call consumes an exact number of stereo frames from the same byte
-    # stream. Pipe reads need not end on sample boundaries.
-    buf = bytearray()
-    deadline = time.monotonic() + 5
-    wanted_bytes = 2 * 4 * RATE * 2
-    while len(buf) < wanted_bytes:
-        if time.monotonic() >= deadline or not select.select([rec.stdout],[],[],2)[0]: raise TimeoutError(phase)
-        chunk = os.read(rec.stdout.fileno(), min(65536, wanted_bytes - len(buf)))
-        if not chunk: raise RuntimeError('recorder closed')
-        buf.extend(chunk)
+    with rec.ready:
+        target = rec.frames + 140
+        if not rec.ready.wait_for(lambda: rec.frames >= target or rec.poll() is not None,timeout=6): raise TimeoutError(phase)
+        if rec.poll() is not None: raise RuntimeError('recorder closed')
+        buf = b''.join(rec.tail)
     data = array('f')
     data.frombytes(buf[-(RATE // 5 * 8):])
     mono = data[::2]
@@ -65,6 +62,20 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     print('applications',subprocess.check_output([exe,'--list'],text=True),flush=True)
     def record(rule):
         p=subprocess.Popen([exe,json.dumps(rule)],stdout=subprocess.PIPE)
+        p.ready=threading.Condition()
+        p.frames=0
+        p.tail=deque(maxlen=20)
+        def receive():
+            # Drain continuously even while the fixture changes output or a
+            # player. A blocked stdout would also stall Pulse's mainloop.
+            while True:
+                frame=p.stdout.read(3840)
+                if len(frame) != 3840: break
+                with p.ready:
+                    p.tail.append(frame)
+                    p.frames+=1
+                    p.ready.notify_all()
+        threading.Thread(target=receive,daemon=True).start()
         stack.callback(stop_process,p)
         return p
     inc=record({'v':2,'mode':'include','apps':['rdgame','rdmusic']})
