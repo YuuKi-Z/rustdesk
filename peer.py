@@ -220,8 +220,9 @@ def run(backend):
         players,launch=tones(host,clean)
         wait_for(lambda:len(inputs(host))==4,10,"Missing host player streams")
         print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
-        def spectra(stage,helper=None):
-            specs=[("local",host,"monitor"),("decoded",peer,"monitor")]
+        def spectra(stage,helper=None,local=True):
+            specs=[("decoded",peer,"monitor")]
+            if local: specs.append(("local",host,"monitor"))
             if helper: specs.append(("helper",host,helper))
             with ExitStack() as clean_probes:
                 probes=[]
@@ -230,6 +231,15 @@ def run(backend):
                     proc=u.start("spectrum-"+stage+"-"+name,args,stdout=sp.PIPE)
                     probes.append((name,proc))
                     clean_probes.callback(stop,proc)
+                if backend=="pipewire" and stage in ("remote_only_before","host_monitor_only","second_filtered_only","remote_only_after"):
+                    time.sleep(1.)
+                    nodes=[]
+                    for record in json.loads(host.output("pw-dump")):
+                        if record["type"]!="PipeWire:Interface:Node": continue
+                        p=record.get("info",{}).get("props",{})
+                        nodes.append({k:p[k] for k in ("object.serial","node.name","node.latency","audio.rate","target.object",
+                            "application.process.binary","node.passive","clock.quantum-limit") if k in p})
+                    print("PW_NODE_LATENCY",stage,json.dumps(nodes),flush=True)
                 for name,proc in probes:
                     out,_=proc.communicate(timeout=22)
                     if proc.returncode: raise RuntimeError(f"{stage} spectrum exited {proc.returncode}: {name}")
@@ -343,6 +353,15 @@ def run(backend):
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
                     if phase=="single":
+                        # Measure graph effects separately. A second host capture can itself
+                        # change PipeWire scheduling, while a remote monitor cannot.
+                        spectra("remote_only_before",local=False)
+                        spectra("host_monitor_only")
+                        time.sleep(.8)
+                        spectra("remote_only_between",local=False)
+                        spectra("second_filtered_only","filtered",local=False)
+                        time.sleep(.8)
+                        spectra("remote_only_after",local=False)
                         spectra("filtered","filtered")
                         chat=next(v for v in inputs(host) if v["properties"].get("application.process.binary")=="rdchat")
                         host.output("pactl","set-sink-input-mute",str(chat["index"]),"1")
