@@ -19,7 +19,8 @@ official RustDesk client.
 The picker lists playback streams visible to PulseAudio or the PulseAudio
 compatibility service of PipeWire. If an application is closed, select its
 executable file or open the picker again after it starts playing. Selections
-use the binary name reported by the sound server and are case-sensitive. A
+use the binary name reported by the sound server and are case-sensitive. For
+example, the native PipeWire player `pw-play` appears as `pw-cat`. A
 browser can share an audio process across tabs. Applications launched by
 scripts may play through a helper with a different executable name.
 

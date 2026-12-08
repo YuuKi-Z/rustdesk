@@ -7,7 +7,7 @@ use pulse::{
     callbacks::ListResult,
     channelmap::Map,
     context::{
-        introspect::{SinkInfo, SinkInputInfo},
+        introspect::SinkInfo,
         subscribe::{Facility, InterestMaskSet, Operation as Event},
         Context, FlagSet as ContextFlags, State as ContextState,
     },
@@ -37,8 +37,8 @@ pub(crate) fn valid_id(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-fn application(input: &SinkInputInfo<'_>) -> Option<String> {
-    let binary = input.proplist.get_str("application.process.binary")?;
+fn application(properties: &Proplist) -> Option<String> {
+    let binary = properties.get_str("application.process.binary")?;
     let name = binary.rsplit('/').next()?;
     valid_id(name).then(|| name.to_owned())
 }
@@ -179,6 +179,19 @@ impl Pulse {
     }
 
     fn playbacks(&mut self) -> ResultType<Vec<Playback>> {
+        // Native PipeWire nodes can advertise their binary on the owning
+        // client without copying the property to each playback stream.
+        let clients = Rc::new(RefCell::new(HashMap::new()));
+        let owners = clients.clone();
+        let op = self.context.introspect().get_client_info_list(move |item| {
+            if let ListResult::Item(client) = item {
+                if let Some(name) = application(&client.proplist) {
+                    owners.borrow_mut().insert(client.index, name);
+                }
+            }
+        });
+        self.finish(op)?;
+        let clients = clients.take();
         let result = Rc::new(RefCell::new(Some(Vec::new())));
         let rows = result.clone();
         let op = self
@@ -186,9 +199,9 @@ impl Pulse {
             .introspect()
             .get_sink_input_info_list(move |item| match item {
                 ListResult::Item(input) => {
-                    if let (Some(rows), Some(name)) =
-                        (rows.borrow_mut().as_mut(), application(input))
-                    {
+                    let name = application(&input.proplist)
+                        .or_else(|| clients.get(&input.client?).cloned());
+                    if let (Some(rows), Some(name)) = (rows.borrow_mut().as_mut(), name) {
                         rows.push(Playback {
                             index: input.index,
                             sink: input.sink,
@@ -433,7 +446,10 @@ impl Mixer {
         let monitor_gain = source
             .direct_monitor_gain
             .context("Output monitor volume is unavailable")?;
-        self.output_gain = [sink_gain[0] * monitor_gain[0], sink_gain[1] * monitor_gain[1]];
+        self.output_gain = [
+            sink_gain[0] * monitor_gain[0],
+            sink_gain[1] * monitor_gain[1],
+        ];
         if self.monitor != source.name {
             self.recordings.clear();
             self.monitor = source.name;
