@@ -27,17 +27,14 @@ def player(root, label):
     return subprocess.Popen([bin, '--playback', '--file-format=wav', '--latency-msec=30', '--device', 'qa_main', str(wav)])
 
 def check(rec, wanted, phase):
-    # Drain the finite kernel pipe, then measure audio produced after the change.
-    os.set_blocking(rec.stdout.fileno(), False)
-    while True:
-        try:
-            if not os.read(rec.stdout.fileno(), 65536): raise RuntimeError('recorder closed')
-        except BlockingIOError: break
+    # Every call consumes an exact number of stereo frames from the same byte
+    # stream. Pipe reads need not end on sample boundaries.
     buf = bytearray()
     deadline = time.monotonic() + 5
-    while len(buf) < 2 * 4 * RATE:
+    wanted_bytes = 2 * 4 * RATE * 2
+    while len(buf) < wanted_bytes:
         if time.monotonic() >= deadline or not select.select([rec.stdout],[],[],2)[0]: raise TimeoutError(phase)
-        chunk = os.read(rec.stdout.fileno(), 65536)
+        chunk = os.read(rec.stdout.fileno(), min(65536, wanted_bytes - len(buf)))
         if not chunk: raise RuntimeError('recorder closed')
         buf.extend(chunk)
     data = array('f')
