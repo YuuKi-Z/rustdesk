@@ -40,6 +40,10 @@ if [[ "$ready" != 1 ]]; then cat "$runtime"/*.log; exit 1; fi
 if [[ "$mode" == pipewire ]]; then
     pactl load-module module-null-sink sink_name=qa_main rate=48000 >/dev/null
 fi
-pactl set-default-sink qa_main
+for i in {1..50}; do
+    if pactl set-default-sink qa_main; then break; fi
+    sleep .2
+done
+[[ "$(pactl get-default-sink)" == qa_main ]]
 pactl info
 python3 "$probe_path"
