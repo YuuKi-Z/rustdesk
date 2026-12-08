@@ -1,0 +1,29 @@
+name: Isolated Windows peer audio
+on:
+  push:
+    branches: [ci/windows-audio-e2e]
+permissions:
+  contents: read
+  actions: read
+env:
+  # A stock-host control run validates the independent receiving-side meter first.
+  HOST_RUN: ''
+  HOST_COMMIT: 0db1136e2d757f24201e9e10b4923137b1a283bd
+jobs:
+  peer:
+    if: github.repository == 'YuuKi-Z/rustdesk'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          sparse-checkout: .github/audio-e2e
+          persist-credentials: false
+      - name: Prepare clean runner and verified binaries
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/audio-e2e/prepare.ps1
+      - name: Authenticated direct connection and receiving-side audio measurement
+        shell: pwsh
+        run: python -u .github/audio-e2e/acceptance.py
