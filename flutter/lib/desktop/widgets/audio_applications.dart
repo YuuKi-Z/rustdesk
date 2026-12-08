@@ -18,20 +18,56 @@ const _modeLabels = {
 typedef _EditResult = ({ApplicationAudioPolicy policy, String choices});
 
 class AudioApplications extends StatefulWidget {
-  const AudioApplications({super.key});
+  final String source;
+  const AudioApplications({super.key, this.source = ''});
 
   @override
   State<AudioApplications> createState() => _AudioApplicationsState();
 }
 
 class _AudioApplicationsState extends State<AudioApplications> {
+  Future<bool>? _monitor;
+
+  void _checkSource() {
+    _monitor = isLinux && widget.source.isNotEmpty
+        ? bind.mainGetCommon(key: 'application-audio-monitors').then((raw) {
+            final monitors = jsonDecode(raw);
+            return monitors is List && monitors.contains(widget.source);
+          })
+        : null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkSource();
+  }
+
+  @override
+  void didUpdateWidget(AudioApplications oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.source != oldWidget.source) _checkSource();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_monitor != null) {
+      return FutureBuilder<bool>(
+        key: ValueKey(widget.source),
+        future: _monitor,
+        builder: (_, state) =>
+            state.data == true ? _settings() : const SizedBox.shrink(),
+      );
+    }
+    return _settings();
+  }
+
+  Widget _settings() {
     final raw = bind.mainGetOptionSync(key: _option);
-    final policy = ApplicationAudioPolicy.decode(raw);
+    final policy = ApplicationAudioPolicy.decode(raw, linux: isLinux);
     if (policy == null) return Text(translate('audio-policy-unsupported'));
     final fixed = isOptionFixed(_option);
-    if (windowsBuildNumber < 20348) {
+    if (isWindows && windowsBuildNumber < 20348) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -55,7 +91,8 @@ class _AudioApplicationsState extends State<AudioApplications> {
       child: TextButton.icon(
         icon: const Icon(Icons.tune),
         label: Text(
-            '${translate(_title)} · ${translate(_modeLabels[policy.mode]!)}$count'),
+          '${translate(_title)} · ${translate(_modeLabels[policy.mode]!)}$count',
+        ),
         onPressed: fixed ? null : () => edit(raw, policy),
       ),
     );
@@ -105,6 +142,11 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
   bool loading = true;
   bool listingFailed = false;
 
+  bool valid(String name) =>
+      ApplicationAudioPolicy.isExecutableName(name, linux: isLinux);
+  String identity(String name) =>
+      ApplicationAudioPolicy.identity(name, linux: isLinux);
+
   @override
   void initState() {
     super.initState();
@@ -121,8 +163,8 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
       final values = entry.key == mode ? widget.policy.apps : stored;
       if (values is! List) continue;
       for (final name in values.whereType<String>()) {
-        if (!ApplicationAudioPolicy.isExecutableName(name)) continue;
-        final key = name.toLowerCase();
+        if (!valid(name)) continue;
+        final key = identity(name);
         names[key] = name;
         entry.value.add(key);
         previouslySelected.add(key);
@@ -133,12 +175,18 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
 
   Future<void> loadApplications() async {
     try {
-      final running =
-          await RdPlatformChannel.instance.getRunningAudioCandidates();
+      final running = isLinux
+          ? (jsonDecode(
+              await bind.mainGetCommon(
+                key: 'application-audio-candidates',
+              ),
+            ) as List)
+              .cast<String>()
+          : await RdPlatformChannel.instance.getRunningAudioCandidates();
       if (!mounted) return;
       for (final name in running) {
-        if (ApplicationAudioPolicy.isExecutableName(name)) {
-          names.putIfAbsent(name.toLowerCase(), () => name);
+        if (valid(name)) {
+          names.putIfAbsent(identity(name), () => name);
         }
       }
     } catch (e) {
@@ -152,16 +200,16 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
   Future<void> browse() async {
     final editing = mode;
     final files = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['exe'],
+      type: isLinux ? FileType.any : FileType.custom,
+      allowedExtensions: isLinux ? null : ['exe'],
       allowMultiple: true,
     );
     if (!mounted || files == null) return;
     setState(() {
       for (final file in files.files) {
         final name = file.name;
-        if (!ApplicationAudioPolicy.isExecutableName(name)) continue;
-        final key = name.toLowerCase();
+        if (!valid(name)) continue;
+        final key = identity(name);
         names[key] = name;
         choices[editing]!.add(key);
       }
@@ -184,13 +232,14 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
   Widget build(BuildContext context) {
     final filtersApps = mode != ApplicationAudioMode.all;
     final selected = choices[mode];
-    final visible = names.keys.where((key) => key.contains(query)).toList()
-      ..sort((a, b) {
-        final aSaved = previouslySelected.contains(a);
-        final bSaved = previouslySelected.contains(b);
-        if (aSaved != bSaved) return aSaved ? -1 : 1;
-        return a.compareTo(b);
-      });
+    final visible =
+        names.keys.where((key) => key.toLowerCase().contains(query)).toList()
+          ..sort((a, b) {
+            final aSaved = previouslySelected.contains(a);
+            final bSaved = previouslySelected.contains(b);
+            if (aSaved != bSaved) return aSaved ? -1 : 1;
+            return a.compareTo(b);
+          });
     return AlertDialog(
       title: Text(translate(_title)),
       content: SizedBox(
@@ -206,8 +255,9 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
               items: [
                 for (final value in ApplicationAudioMode.values)
                   DropdownMenuItem(
-                      value: value,
-                      child: Text(translate(_modeLabels[value]!))),
+                    value: value,
+                    child: Text(translate(_modeLabels[value]!)),
+                  ),
               ],
               onChanged: (value) {
                 if (value != null)
@@ -218,7 +268,13 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
               },
             ),
             if (filtersApps) ...[
-              Text(translate('audio-applications-scope-tip')),
+              Text(
+                translate(
+                  isLinux
+                      ? 'audio-applications-linux-tip'
+                      : 'audio-applications-scope-tip',
+                ),
+              ),
               if (mode == ApplicationAudioMode.include && selected!.isEmpty)
                 Text(translate('audio-include-empty-tip')),
               TextField(
@@ -230,13 +286,21 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
                 onChanged: (value) =>
                     setState(() => query = value.trim().toLowerCase()),
               ),
-              if (listingFailed) Text(translate('audio-exclusion-list-error')),
+              if (listingFailed)
+                Text(
+                  translate(
+                    isLinux
+                        ? 'audio-applications-linux-list-error'
+                        : 'audio-exclusion-list-error',
+                  ),
+                ),
               Expanded(
                 child: loading
                     ? const Center(child: CircularProgressIndicator())
                     : visible.isEmpty
                         ? Center(
-                            child: Text(translate('No matching applications')))
+                            child: Text(translate('No matching applications')),
+                          )
                         : ListView.builder(
                             itemCount: visible.length,
                             itemBuilder: (context, index) {
@@ -260,9 +324,13 @@ class _ApplicationPickerState extends State<_ApplicationPicker> {
               TextButton.icon(
                 onPressed: browse,
                 icon: const Icon(Icons.folder_open),
-                label: Text(translate('Choose .exe files')),
+                label: Text(
+                  translate(
+                    isLinux ? 'Choose executable files' : 'Choose .exe files',
+                  ),
+                ),
               ),
-            ]
+            ],
           ],
         ),
       ),

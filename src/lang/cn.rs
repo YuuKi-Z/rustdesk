@@ -845,6 +845,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Share all system sound", "共享全部系统声音"),
         ("audio-applications-scope-tip", "选择会匹配所有同名 .exe 进程及其子进程。尚未打开的应用可通过选择文件添加。"),
         ("audio-include-empty-tip", "未选中应用时，远端听不到任何系统声音。"),
+        ("audio-applications-linux-tip", "先让应用播放声音，再打开列表，或者直接选择它的可执行文件。按可执行文件名匹配播放流，区分大小写。"),
+        ("audio-applications-linux-list-error", "无法列出正在播放的应用，可以直接选择可执行文件。"),
+        ("Choose executable files", "选择可执行文件"),
         ("audio-policy-unsupported", "当前版本无法编辑这项应用音频设置，请使用兼容版本打开。"),
         ("audio-policy-changed", "音频设置已在其他位置更改，请重新打开后编辑。"),
     ].iter().cloned().collect();

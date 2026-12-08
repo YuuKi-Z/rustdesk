@@ -300,6 +300,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("audio-exclusion-list-error", "Could not list running applications. Use the file picker to add an executable."),
         ("audio-applications-scope-tip", "Selections match all processes with the same .exe filename and their child processes. You can also select a file for an application that is closed."),
         ("audio-include-empty-tip", "With no applications selected, remote audio is silent."),
+        ("audio-applications-linux-tip", "Play sound in an application to list it, or choose its executable file. The selection matches playback streams with the same case-sensitive binary name."),
+        ("audio-applications-linux-list-error", "Could not list playback streams. You can select an executable file instead."),
         ("audio-policy-unsupported", "This application audio setting cannot be edited by this version. Open it with a compatible version."),
         ("audio-policy-changed", "The audio setting changed while this window was open. Reopen it to edit the current setting."),
     ].iter().cloned().collect();

@@ -20,8 +20,11 @@ class AudioInput extends StatelessWidget {
       required this.isVoiceCall})
       : super(key: key);
 
-  static String getDefault() {
-    if (bind.mainAudioSupportLoopback()) return translate(_kSystemSound);
+  static bool _showsSystemSound(bool isVoiceCall) =>
+      (isLinux && !isVoiceCall) || bind.mainAudioSupportLoopback();
+
+  static String getDefault({bool isVoiceCall = false}) {
+    if (_showsSystemSound(isVoiceCall)) return translate(_kSystemSound);
     return '';
   }
 
@@ -38,13 +41,13 @@ class AudioInput extends StatelessWidget {
     if (device.isNotEmpty) {
       return device;
     } else {
-      return getDefault();
+      return getDefault(isVoiceCall: isVoiceCall);
     }
   }
 
   static Future<void> setDevice(
       String device, bool isCm, bool isVoiceCall) async {
-    if (device == getDefault()) device = '';
+    if (device == getDefault(isVoiceCall: isVoiceCall)) device = '';
     if (isVoiceCall) {
       await bind.setVoiceCallInputDevice(isCm: isCm, device: device);
     } else {
@@ -55,7 +58,7 @@ class AudioInput extends StatelessWidget {
   static Future<Map<String, Object>> getDevicesInfo(
       bool isCm, bool isVoiceCall) async {
     List<String> devices = (await bind.mainGetSoundInputs()).toList();
-    if (bind.mainAudioSupportLoopback()) {
+    if (_showsSystemSound(isVoiceCall)) {
       devices.insert(0, translate(_kSystemSound));
     }
     String current = await getValue(isCm, isVoiceCall);

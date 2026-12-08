@@ -8,13 +8,22 @@ class ApplicationAudioPolicy {
 
   const ApplicationAudioPolicy(this.mode, this.apps);
 
-  static bool isExecutableName(String name) =>
-      name.length > 4 &&
-      name.toLowerCase().endsWith('.exe') &&
-      !RegExp(r'[\\/:\x00-\x1f\x7f-\x9f]').hasMatch(name);
+  static bool isExecutableName(String name, {bool linux = false}) {
+    if (name.isEmpty || RegExp(r'[/\x00-\x1f\x7f-\x9f]').hasMatch(name)) {
+      return false;
+    }
+    if (linux) return utf8.encode(name).length <= 255;
+    return name.length > 4 &&
+        name.length <= 255 &&
+        name.toLowerCase().endsWith('.exe') &&
+        !RegExp(r'[\\:<>"|?*]').hasMatch(name);
+  }
+
+  static String identity(String name, {bool linux = false}) =>
+      linux ? name : name.toLowerCase();
 
   // null keeps unknown versions or malformed policies read-only in the UI.
-  static ApplicationAudioPolicy? decode(String raw) {
+  static ApplicationAudioPolicy? decode(String raw, {bool linux = false}) {
     const all = ApplicationAudioPolicy(ApplicationAudioMode.all, []);
     if (raw.isEmpty) return all;
     try {
@@ -38,8 +47,10 @@ class ApplicationAudioPolicy {
       }
       final names = <String, String>{};
       for (final name in entries) {
-        if (name is! String || !isExecutableName(name)) return null;
-        names.putIfAbsent(name.toLowerCase(), () => name);
+        if (name is! String || !isExecutableName(name, linux: linux)) {
+          return null;
+        }
+        names.putIfAbsent(identity(name, linux: linux), () => name);
       }
       return ApplicationAudioPolicy(mode, names.values.toList());
     } on FormatException {

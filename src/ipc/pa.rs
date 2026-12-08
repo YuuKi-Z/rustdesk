@@ -91,7 +91,12 @@ fn decode(request: Option<Data>) -> ResultType<(Request, Option<String>)> {
         Some(Data::Config((key, Some(device)))) if key == "audio-input" => {
             Ok((Request::Ordinary(device), None))
         }
-        Some(Data::AudioCaptureStart { version: VERSION, nonce, device, policy }) => {
+        Some(Data::AudioCaptureStart {
+            version: VERSION,
+            nonce,
+            device,
+            policy,
+        }) => {
             uuid::Uuid::parse_str(&nonce).context("Invalid audio negotiation nonce")?;
             let policy = AppPolicy::parse(&policy, linux_capture::valid_id)?;
             if policy == AppPolicy::All {
@@ -123,7 +128,12 @@ pub(super) async fn serve(mut connection: Connection) -> ResultType<()> {
         match event {
             Some(Event::Ready) => {
                 if let Some(nonce) = nonce.take() {
-                    connection.send(&Data::AudioCaptureReady { version: VERSION, nonce }).await?;
+                    connection
+                        .send(&Data::AudioCaptureReady {
+                            version: VERSION,
+                            nonce,
+                        })
+                        .await?;
                 }
             }
             Some(Event::Frame(frame)) => connection.send_raw(frame).await?,
@@ -135,11 +145,13 @@ pub(super) async fn serve(mut connection: Connection) -> ResultType<()> {
 fn produce(request: Request, sender: mpsc::Sender<Event>) -> ResultType<()> {
     match request {
         Request::Ordinary(description) => {
-            let name = if description.is_empty() {
-                crate::platform::linux::get_pa_monitor()
-            } else {
-                crate::platform::linux::get_pa_source_name(&description)
-            };
+            let mut name = String::new();
+            if !description.is_empty() {
+                name = crate::platform::linux::get_pa_source_name(&description);
+            }
+            if name.is_empty() {
+                name = crate::platform::linux::get_pa_monitor();
+            }
             if name.is_empty() {
                 bail!("Selected PulseAudio source is unavailable");
             }
@@ -163,7 +175,8 @@ fn produce(request: Request, sender: mpsc::Sender<Event>) -> ResultType<()> {
                         let bytes = if samples.iter().all(|sample| *sample == 0.) {
                             Bytes::new()
                         } else {
-                            let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+                            let data: Vec<u8> =
+                                samples.iter().flat_map(|s| s.to_le_bytes()).collect();
                             Bytes::from(data)
                         };
                         // A stalled consumer must not cause an unbounded queue
@@ -191,8 +204,14 @@ fn record_source(name: &str, sender: mpsc::Sender<Event>) -> ResultType<()> {
         rate: crate::platform::PA_SAMPLE_RATE,
     };
     let source = psimple::Simple::new(
-        None, &crate::get_app_name(), pulse::stream::Direction::Record, Some(name),
-        "record", &spec, None, None,
+        None,
+        &crate::get_app_name(),
+        pulse::stream::Direction::Record,
+        Some(name),
+        "record",
+        &spec,
+        None,
+        None,
     )
     .map_err(|err| hbb_common::anyhow::anyhow!("Could not open PulseAudio source: {err}"))?;
     if sender.blocking_send(Event::Ready).is_err() {
@@ -200,8 +219,9 @@ fn record_source(name: &str, sender: mpsc::Sender<Event>) -> ResultType<()> {
     }
     let mut frame = [0u8; AUDIO_DATA_SIZE_U8];
     while !sender.is_closed() {
-        source.read(&mut frame)
-            .map_err(|err| hbb_common::anyhow::anyhow!("Could not read PulseAudio source: {err}"))?;
+        source.read(&mut frame).map_err(|err| {
+            hbb_common::anyhow::anyhow!("Could not read PulseAudio source: {err}")
+        })?;
         let bytes = if frame.iter().all(|byte| *byte == 0) {
             Bytes::new()
         } else {
@@ -219,10 +239,31 @@ mod tests {
     #[test]
     fn typed_acknowledgment_is_required() {
         assert!(!is_ready(None, "new"));
-        assert!(!is_ready(Some(Data::RawMessage(vec![0; AUDIO_DATA_SIZE_U8])), "new"));
-        assert!(!is_ready(Some(Data::AudioCaptureReady { version: 2, nonce: "new".into() }), "new"));
-        assert!(!is_ready(Some(Data::AudioCaptureReady { version: VERSION, nonce: "stale".into() }), "new"));
-        assert!(is_ready(Some(Data::AudioCaptureReady { version: VERSION, nonce: "new".into() }), "new"));
+        assert!(!is_ready(
+            Some(Data::RawMessage(vec![0; AUDIO_DATA_SIZE_U8])),
+            "new"
+        ));
+        assert!(!is_ready(
+            Some(Data::AudioCaptureReady {
+                version: 2,
+                nonce: "new".into()
+            }),
+            "new"
+        ));
+        assert!(!is_ready(
+            Some(Data::AudioCaptureReady {
+                version: VERSION,
+                nonce: "stale".into()
+            }),
+            "new"
+        ));
+        assert!(is_ready(
+            Some(Data::AudioCaptureReady {
+                version: VERSION,
+                nonce: "new".into()
+            }),
+            "new"
+        ));
     }
 
     #[tokio::test]
@@ -233,7 +274,10 @@ mod tests {
         let send_whole_sink = async {
             // This is how the legacy helper handles a request it does not recognize.
             let _ = old_helper.next_raw().await.unwrap();
-            old_helper.send_raw(Bytes::from(vec![0x55; AUDIO_DATA_SIZE_U8])).await.unwrap();
+            old_helper
+                .send_raw(Bytes::from(vec![0x55; AUDIO_DATA_SIZE_U8]))
+                .await
+                .unwrap();
         };
         let (result, ()) = tokio::join!(
             negotiate(&mut host, String::new(), r#"["chat"]"#.to_owned()),
@@ -244,12 +288,14 @@ mod tests {
 
     #[test]
     fn ambiguous_requests_cannot_request_an_unfiltered_capture() {
-        let make = |version, policy: &str| Some(Data::AudioCaptureStart {
-            version,
-            nonce: uuid::Uuid::new_v4().to_string(),
-            device: String::new(),
-            policy: policy.into(),
-        });
+        let make = |version, policy: &str| {
+            Some(Data::AudioCaptureStart {
+                version,
+                nonce: uuid::Uuid::new_v4().to_string(),
+                device: String::new(),
+                policy: policy.into(),
+            })
+        };
         assert!(decode(None).is_err());
         assert!(decode(Some(Data::Config(("unknown".into(), Some("".into()))))).is_err());
         assert!(decode(make(VERSION, "[]")).is_err());

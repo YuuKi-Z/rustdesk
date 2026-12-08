@@ -2755,6 +2755,20 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    #[cfg(target_os = "linux")]
+    match key.as_str() {
+        "application-audio-candidates" => {
+            return crate::audio_service::linux_capture::list_applications()
+                .and_then(|rows| Ok(serde_json::to_string(&rows)?))
+                .unwrap_or_default();
+        }
+        "application-audio-monitors" => {
+            return crate::audio_service::linux_capture::list_monitor_descriptions()
+                .and_then(|rows| Ok(serde_json::to_string(&rows)?))
+                .unwrap_or_default();
+        }
+        _ => {}
+    }
     if key == "is-printer-installed" {
         #[cfg(target_os = "windows")]
         {

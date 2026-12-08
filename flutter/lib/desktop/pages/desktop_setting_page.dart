@@ -803,6 +803,10 @@ class _GeneralState extends State<_General> {
         child,
         if (isWindows && currentDevice == AudioInput.getDefault())
           const AudioApplications().marginOnly(left: _kContentHMargin),
+        if (isLinux)
+          AudioApplications(
+            source: currentDevice == AudioInput.getDefault() ? '' : currentDevice,
+          ).marginOnly(left: _kContentHMargin),
       ]);
     }
 
