@@ -221,9 +221,17 @@ def run(backend):
         print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
         if featured:
             bridge=BASE/"bin/picker_bridge.py"
-            expected=host.output("python3",str(bridge),str(binary.parent/"lib/librustdesk.so"))
-            results["picker_bridge"]=json.loads(expected.strip().splitlines()[-1])
-            print("PACKAGED_PICKER_BRIDGE",expected.strip(),flush=True)
+            caller=host.start("picker-bridge",["python3",bridge,binary.parent/"lib/librustdesk.so"],stdout=sp.PIPE)
+            try:
+                bridge_stdout,_=caller.communicate(timeout=24)
+            finally:
+                stop(caller)
+            if caller.returncode!=0:
+                raise RuntimeError(f"Packaged picker helper exited {caller.returncode}")
+            result=next((ln for ln in bridge_stdout.decode().splitlines() if ln.startswith('{"pickerCandidates":')),None)
+            if result is None: raise RuntimeError("Packaged picker returned no fixture measurement")
+            results["picker_bridge"]=json.loads(result)
+            print("PACKAGED_PICKER_BRIDGE",result,flush=True)
         results["local"]=levels(host)
         assert min(results["local"].values())>120
         assert max(levels(peer).values())<5
