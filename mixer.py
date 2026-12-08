@@ -81,10 +81,25 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     check(inc,{'music'},'muted selected game')
     subprocess.run(['pactl','set-sink-input-mute',game,'0'],check=True)
     subprocess.run(['pactl','load-module','module-null-sink','sink_name=qa_other','rate=48000'],check=True)
+    time.sleep(1)
     subprocess.run(['pactl','set-default-sink','qa_main'],check=True)
-    subprocess.run(['pactl','move-sink-input',game,'qa_other'],check=True)
+    def move_game(target):
+        sinks=json.loads(subprocess.check_output(['pactl','--format=json','list','sinks']))
+        sink_id=next(s['index'] for s in sinks if s['name']==target)
+        for _ in range(4):
+            subprocess.run(['pactl','move-sink-input',game,target],check=True)
+            time.sleep(.4)
+            inputs=json.loads(subprocess.check_output(['pactl','--format=json','list','sink-inputs']))
+            actual=next(s['sink'] for s in inputs if str(s['index'])==game)
+            if actual==sink_id: break
+        else: raise RuntimeError(('wire routing did not move the player', target, actual))
+        baseline=measure('qa_main')
+        print('routing reference',target,baseline,flush=True)
+        if (baseline['game']>.02)!=(target=='qa_main'):
+            raise RuntimeError(('host routing disagrees with requested output',target,baseline))
+    move_game('qa_other')
     check(inc,{'music'},'selected game moved away')
-    subprocess.run(['pactl','move-sink-input',game,'qa_main'],check=True)
+    move_game('qa_main')
     check(inc,{'game','music'},'selected game moved back')
     stop_process(inc)
     exc=record(['rdchat','rdmusic'])
