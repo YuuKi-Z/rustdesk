@@ -4,7 +4,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 
 const _kSystemSound = 'System Sound';
 
-typedef AudioINputSetDevice = void Function(String device);
+typedef AudioINputSetDevice = Future<void> Function(String device);
 typedef AudioInputBuilder = Widget Function(
     List<String> devices, String currentDevice, AudioINputSetDevice setDevice);
 
@@ -72,9 +72,8 @@ class AudioInput extends StatelessWidget {
         if (devices.isEmpty) {
           return const Offstage();
         }
-        return builder(devices, currentDevice, (devices) {
-          setDevice(devices, isCm, isVoiceCall);
-        });
+        return builder(devices, currentDevice,
+            (device) => setDevice(device, isCm, isVoiceCall));
       },
     );
   }

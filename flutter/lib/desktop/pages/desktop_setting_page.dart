@@ -13,6 +13,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/widgets/audio_exclusions.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -787,17 +788,22 @@ class _GeneralState extends State<_General> {
       return const Offstage();
     }
 
-    builder(devices, currentDevice, setDevice) {
+    Widget builder(List<String> devices, String currentDevice,
+        AudioINputSetDevice setDevice) {
       final child = ComboBox(
         keys: devices,
         values: devices,
         initialKey: currentDevice,
         onChanged: (key) async {
-          setDevice(key);
-          setState(() {});
+          await setDevice(key);
+          if (mounted) setState(() {});
         },
       ).marginOnly(left: _kContentHMargin);
-      return _Card(title: 'Audio Input Device', children: [child]);
+      return _Card(title: 'Audio Input Device', children: [
+        child,
+        if (isWindows && currentDevice == AudioInput.getDefault())
+          const AudioExclusions().marginOnly(left: _kContentHMargin),
+      ]);
     }
 
     return AudioInput(builder: builder, isCm: false, isVoiceCall: false);

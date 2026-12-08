@@ -26,6 +26,12 @@ class RdPlatformChannel {
     return result ?? false;
   }
 
+  Future<List<String>> getRunningAudioCandidates() async {
+    return (await _hostMethodChannel
+            .invokeListMethod<String>('getRunningAudioCandidates')) ??
+        [];
+  }
+
   /// Change the theme of the system window
   Future<void> changeSystemWindowTheme(SystemWindowTheme theme) {
     assert(isMacOS);

@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "启用 Unicode 输入"),
         ("unicode-input-tip", "捕获 KeePassXC 自动输入等工具发送的 Unicode 文本。需要使用输入源 1。"),
         ("Remote terminal access requires an active desktop session", "访问远程终端需要一个活动的桌面会话"),
+        ("Exclude applications from system sound", "排除指定应用的声音"),
+        ("audio-exclusion-tip", "勾选后，远端将听不到这些应用的声音。RustDesk 按可执行文件名记住选择。"),
+        ("audio-exclusion-windows-version", "按应用排除声音需要 Windows 内部版本 20348 或更高版本。"),
+        ("audio-exclusion-list-error", "无法列出正在运行的应用。可以通过选择 .exe 文件添加。"),
+        ("Clear audio exclusions", "清除音频排除列表"),
+        ("No matching applications", "没有匹配的应用"),
+        ("Choose .exe files", "选择 .exe 文件"),
     ].iter().cloned().collect();
 }

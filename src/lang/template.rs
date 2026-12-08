@@ -834,5 +834,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", ""),
         ("unicode-input-tip", ""),
         ("Remote terminal access requires an active desktop session", ""),
+        ("Exclude applications from system sound", ""),
+        ("audio-exclusion-tip", ""),
+        ("audio-exclusion-windows-version", ""),
+        ("audio-exclusion-list-error", ""),
+        ("Clear audio exclusions", ""),
+        ("No matching applications", ""),
+        ("Choose .exe files", ""),
     ].iter().cloned().collect();
 }

@@ -13,13 +13,45 @@
 #include <flutter/standard_method_codec.h>
 
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <optional>
 #include <memory>
+#include <utility>
 
 #include "win32_desktop.h"
+#include "utils.h"
 
 namespace {
+
+// Limit candidates to the interactive session editing the host's audio settings.
+std::optional<flutter::EncodableList> GetRunningAudioCandidates() {
+  DWORD session;
+  if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+    return std::nullopt;
+  }
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return std::nullopt;
+  }
+  flutter::EncodableList applications;
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL ok = Process32FirstW(snapshot, &entry); ok;
+       ok = Process32NextW(snapshot, &entry)) {
+    DWORD process_session;
+    if (ProcessIdToSessionId(entry.th32ProcessID, &process_session) &&
+        process_session == session) {
+      applications.emplace_back(Utf8FromUtf16(entry.szExeFile).c_str());
+    }
+  }
+  const DWORD last_error = GetLastError();
+  CloseHandle(snapshot);
+  if (last_error != ERROR_NO_MORE_FILES) {
+    return std::nullopt;
+  }
+  return applications;
+}
 
 // If the window is resized between the creation of the Flutter surface and the
 // present of the first frame - which is what the PowerToys FancyZones option
@@ -111,7 +143,14 @@ bool FlutterWindow::OnCreate() {
 
   channel.SetMethodCallHandler(
     [](const flutter::MethodCall<>& call, std::unique_ptr<flutter::MethodResult<>> result) {
-      if (call.method_name() == "bumpMouse") {
+      if (call.method_name() == "getRunningAudioCandidates") {
+        auto names = GetRunningAudioCandidates();
+        if (names) {
+          result->Success(flutter::EncodableValue(std::move(*names)));
+        } else {
+          result->Error("enumeration_failed", "Could not list running applications");
+        }
+      } else if (call.method_name() == "bumpMouse") {
         auto arguments = call.arguments();
 
         int dx = 0, dy = 0;
