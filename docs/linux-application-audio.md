@@ -23,6 +23,11 @@ use the binary name reported by the sound server and are case-sensitive. A
 browser can share an audio process across tabs. Applications launched by
 scripts may play through a helper with a different executable name.
 
+On software outputs, shared audio follows each application's playback volume,
+the output volume and the monitor volume, including mute and stereo balance.
+Physical volume controls applied after the monitor can change speaker loudness
+independently of the shared audio.
+
 During filtering, playback streams without a binary name are skipped. Apps
 that use a device directly and do not appear on the sound server cannot be
 selected. Choosing a microphone captures that microphone. To return to the
