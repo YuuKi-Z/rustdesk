@@ -1,0 +1,39 @@
+name: Isolated Linux RustDesk receiver
+on:
+  push:
+    branches: [ci/linux-audio-peer]
+permissions:
+  contents: read
+  actions: read
+env:
+  HOST_RUN: ''
+  HOST_COMMIT: ''
+jobs:
+  receiver:
+    if: github.repository == 'YuuKi-Z/rustdesk'
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            backend: pulse
+          - os: ubuntu-24.04
+            backend: pipewire
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Load release and provision an isolated desktop login
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash prepare.sh ${{ matrix.backend }}
+      - name: Connect stock viewer and measure its private playback sink
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,HOST_RUN,HOST_COMMIT ip netns exec rd-audio-e2e python3 -u peer.py ${{ matrix.backend }}
+      - name: Preserve PCM measurements
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-decoded-playback-${{ matrix.backend }}
+          path: /opt/rd-audio/levels.json
+          if-no-files-found: error
+          retention-days: 7

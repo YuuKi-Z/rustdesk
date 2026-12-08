@@ -1,0 +1,257 @@
+"""Authenticated RustDesk peers on a loopback-only test network, measuring the stock receiver."""
+from array import array
+from contextlib import ExitStack
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import pwd
+import secrets
+import select
+import statistics
+import subprocess as sp
+import sys
+import time
+import wave
+
+BASE = Path("/opt/rd-audio")
+RATE, PORT = 48000, 28973
+FREQ = {"game": 700, "chat": 1300, "music": 1900, "late": 2700}
+STOCK = BASE / "stock/usr/share/rustdesk/rustdesk"
+
+
+def wait_for(check, timeout, message):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if check():
+            return
+        time.sleep(.25)
+    raise RuntimeError(message)
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(3)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+class User:
+    def __init__(self, name):
+        self.name = name
+        record = pwd.getpwnam(name)
+        self.uid, self.gid, self.home = record.pw_uid, record.pw_gid, Path(record.pw_dir)
+        self.runtime = Path(f"/tmp/rd-audio-{self.uid}")
+        self.prefix = ["setpriv", f"--reuid={self.uid}", f"--regid={self.gid}", "--init-groups"]
+        self.env = {"HOME": str(self.home), "USER":name,"LOGNAME":name, "PATH":"/usr/local/bin:/usr/bin:/bin",
+                    "LANG":"C.UTF-8","XDG_RUNTIME_DIR":str(self.runtime),"XDG_SESSION_TYPE":"x11",
+                    "DBUS_SESSION_BUS_ADDRESS":f"unix:path={self.runtime}/bus",
+                    "PULSE_SERVER":f"unix:{self.runtime}/pulse/native","PIPEWIRE_REMOTE":"pipewire-0",
+                    "LIBGL_ALWAYS_SOFTWARE":"1", "GDK_BACKEND":"x11","NO_AT_BRIDGE":"1"}
+        if name == "rdhost":
+            session = json.loads((self.home / ".rd-synthetic-session.json").read_text())
+            self.env.update({k: v for k, v in session.items() if v and k != "DBUS_SESSION_BUS_ADDRESS"})
+            self.env.setdefault("XAUTHORITY",str(self.home / ".Xauthority"))
+        else:
+            self.env["DISPLAY"] = ":51"
+
+    def output(self, *cmd):
+        return sp.check_output(self.prefix+list(cmd),env=self.env,text=True,stderr=sp.DEVNULL)
+
+    def start(self, name, cmd, stdout=None, cwd=None):
+        output = open(BASE / f"{self.name}-{name}.log", "ab")
+        try:
+            return sp.Popen(self.prefix+list(cmd), env=self.env, cwd=cwd or self.home,
+                            stdout=output if stdout is None else stdout, stderr=output)
+        finally:
+            output.close()
+
+    def file(self, path, content):
+        self.output("mkdir","-p",str(path.parent))
+        path.write_text(content)
+        path.chmod(0o600)
+        os.chown(path,self.uid,self.gid)
+
+    def desktop_audio(self, backend, cleanup):
+        def child(label, args):
+            proc=self.start(label,args)
+            cleanup.callback(stop,proc)
+            return proc
+        child("dbus",["dbus-daemon","--session","--nofork","--address="+self.env["DBUS_SESSION_BUS_ADDRESS"]])
+        if self.name=="rdpeer":
+            child("xvfb",["Xvfb",":51","-screen","0","1024x768x24","-nolisten","tcp","-ac"])
+        wait_for(lambda: (self.runtime / "bus").is_socket(),8,"Private session bus unavailable")
+        self.output("mkdir","-p",str(self.runtime/"pulse"))
+        if backend=="pulse":
+            child("pulse",["pulseaudio","-n","--daemonize=no","--exit-idle-time=-1",
+                "--load=module-native-protocol-unix socket="+str(self.runtime/"pulse/native"),
+                "--load=module-null-sink sink_name=qa_output rate=48000"])
+        else:
+            child("pipewire",["pipewire"])
+            wait_for(lambda:(self.runtime/"pipewire-0").is_socket(),10,"Missing PipeWire socket")
+            child("wireplumber",["wireplumber"])
+            child("pipewire-pulse",["pipewire-pulse"])
+        def connected():
+            try:
+                self.output("pactl","info")
+                return True
+            except sp.CalledProcessError:
+                return False
+        wait_for(connected,12,"Private audio server unavailable")
+        if backend=="pipewire":
+            self.output("pactl","load-module","module-null-sink","sink_name=qa_output","rate=48000")
+        self.output("pactl","set-default-sink","qa_output")
+        print(self.name,self.env["DISPLAY"],[ln for ln in self.output("pactl","info").splitlines() if "Server Name" in ln])
+        self.output("xdpyinfo")
+
+
+def tones(host, cleanup):
+    players={}
+    def launch(label):
+        path=BASE / (label+".wav")
+        sample=array("h",(round(1100*math.sin(2*math.pi*FREQ[label]*t/RATE)) for t in range(RATE)))
+        if not path.exists():
+            with wave.open(str(path),"wb") as f:
+                f.setparams((1,2,RATE,0,"NONE","not compressed"))
+                for _ in range(180):
+                    f.writeframes(sample.tobytes())
+        proc=host.start(label, [BASE/"bin"/("rd"+label),"--playback","--file-format=wav","-d","qa_output",
+                   "--property",f"application.process.binary=rd{label}",
+                   "--property",f"application.id=rd.test.{label}",path])
+        players[label]=proc
+        cleanup.callback(stop,proc)
+        return proc
+    for label in FREQ: launch(label)
+    return players,launch
+
+
+def inputs(user):
+    return json.loads(user.output("pactl","--format=json","list","sink-inputs"))
+
+
+def levels(user):
+    proc=user.start("measure",["parec","--raw","--device=qa_output.monitor","--format=s16le",
+                              "--channels=1","--rate=48000","--latency-msec=20"],stdout=sp.PIPE)
+    data=bytearray()
+    try:
+        end=time.monotonic()+8
+        while len(data)<RATE*2*1.5:
+            left=end-time.monotonic()
+            if left<=0 or not select.select([proc.stdout],[],[],left)[0]:
+                raise RuntimeError("Virtual output stalled")
+            pkt=os.read(proc.stdout.fileno(),32768)
+            if not pkt: raise RuntimeError("PCM monitor closed")
+            data.extend(pkt)
+    finally:
+        stop(proc)
+        proc.stdout.close()
+    values=array("h"); values.frombytes(data[:len(data)//2*2])
+    samples=RATE//10
+    result={}
+    for label,f in FREQ.items():
+        weights=[complex(math.cos(2*math.pi*f*i/RATE),math.sin(2*math.pi*f*i/RATE)) for i in range(samples)]
+        result[label]=round(statistics.median(
+            abs(sum(v*w for v,w in zip(values[s:s+samples],weights)))*2/samples
+            for s in range(samples*2,len(values)-samples,samples)),2)
+    return result
+
+
+def socket_state():
+    return sp.check_output(["ss","-ntpH"],text=True)
+
+
+def policy(phase):
+    return {"multiple": ["rdchat","rdmusic"],
+            "include": {"v":2,"mode":"include","apps":["rdgame","rdmusic"]},
+            "empty": {"v":2,"mode":"include","apps":[]},
+            "late": {"v":2,"mode":"include","apps":["rdlate"]},
+            "single": ["rdchat"]}.get(phase)
+
+
+def run(backend):
+    assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
+    assert {row["ifname"] for row in json.loads(sp.check_output(["ip","-j","link"]))}=={"lo"}
+    host,peer=User("rdhost"),User("rdpeer")
+    password=secrets.token_urlsafe(24)
+    print("::add-mask::"+password)
+    featured=bool(os.environ.get("HOST_RUN"))
+    binary=BASE/"host/usr/share/rustdesk/rustdesk" if featured else STOCK
+    configs=host.home/".config/rustdesk"
+    viewer_configs=peer.home/".config/rustdesk"
+    host.file(configs/"RustDesk.toml","password = "+json.dumps(password)+"\n")
+    base_options={"custom-rendezvous-server":"127.0.0.1:29999","enable-audio":"Y"}
+    config_text=lambda opts:"rendezvous_server = '127.0.0.1:29999'\n[options]\n"+"".join(f"{k} = {json.dumps(v)}\n" for k,v in opts.items())
+    peer.file(viewer_configs/"RustDesk2.toml",config_text(base_options))
+    results={}
+    with ExitStack() as clean:
+        for user in [host,peer]: user.desktop_audio(backend,clean)
+        players,launch=tones(host,clean)
+        wait_for(lambda:len(inputs(host))==4,10,"Missing host player streams")
+        print("Host renderer binaries",[i["properties"].get("application.process.binary") for i in inputs(host)])
+        results["local"]=levels(host)
+        assert min(results["local"].values())>120
+        assert max(levels(peer).values())<5
+        def check_filter(sample, allowed):
+            for k in FREQ:
+                baseline=results["all"][k]
+                if k in allowed and sample[k]<baseline*.4:
+                    raise RuntimeError(f"Missing allowed {k}: {sample}")
+                if k not in allowed and sample[k]>max(6,baseline*.12):
+                    raise RuntimeError(f"Unexpected tone {k}: {sample}")
+        for phase in (["all","single","multiple","include","empty","late","restore"] if featured else ["all"]):
+            opts=dict(base_options,**{"direct-server":"Y","direct-access-port":str(PORT),"approve-mode":"password","verification-method":"use-permanent-password"})
+            chosen=policy(phase)
+            if chosen is not None: opts["audio-excluded-apps"]=json.dumps(chosen)
+            if phase=="late": stop(players["late"])
+            host.file(configs/"RustDesk2.toml",config_text(opts))
+            with ExitStack() as connection:
+                server=host.start("server-"+phase,[binary,"--server"],cwd=binary.parent)
+                connection.callback(stop,server)
+                wait_for(lambda:f":{PORT} " in sp.check_output(["ss","-lntH"],text=True),30,"Direct listener did not start")
+                viewer=peer.start("viewer-"+phase,[STOCK,"--connect",f"127.0.0.1:{PORT}","--password",password],cwd=STOCK.parent)
+                connection.callback(stop,viewer)
+                wait_for(lambda: f":{PORT} " in socket_state(),32,"No established direct connection")
+                if phase in ("all","restore","include","multiple","single"):
+                    wait_for(lambda:bool(inputs(peer)),38,"Official viewer did not open its playback stream")
+                time.sleep(4)
+                measured=levels(peer); results[phase]=measured
+                print(json.dumps({"phase":phase,"decoded_levels":measured,"viewer_input_count":len(inputs(peer))}),flush=True)
+                if phase in ("all","restore"):
+                    if min(measured.values())<120: raise RuntimeError("Missing stock positive control")
+                else:
+                    allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
+                    check_filter(measured,allowed)
+                    if phase=="multiple":
+                        stop(players["chat"]); launch("chat")
+                        time.sleep(2)
+                        results["excluded_restart"]=levels(peer)
+                        check_filter(results["excluded_restart"],allowed)
+                    if phase=="late":
+                        launch("late"); time.sleep(2)
+                        results["allowed_launch"]=levels(peer)
+                        check_filter(results["allowed_launch"],{"late"})
+                if f":{PORT} " not in socket_state(): raise RuntimeError("Connection lost during measurement")
+            for u in [peer,host]:
+                sp.run(["pkill","-u",u.name,"-x","rustdesk"],check=False)
+            time.sleep(2)
+        results["local_after"]=levels(host)
+        assert min(results["local_after"].values())>120
+    (BASE/"levels.json").write_text(json.dumps(results,indent=2))
+
+
+if __name__=="__main__":
+    try:
+        run(sys.argv[1])
+    except Exception:
+        for user in ["rdhost","rdpeer"]:
+            for path in list(Path("/home",user,".local/share/logs/RustDesk").rglob("*.log"))[-4:]+list(BASE.glob(user+"-*.log")):
+                print("Diagnostics:",path.name)
+                for line in path.read_text(errors="replace").splitlines()[-18:]:
+                    if not any(k in line.lower() for k in ["password","token","public_key","secret","key_pair","--connect"]):
+                        print(line[:350])
+        print(socket_state())
+        raise
