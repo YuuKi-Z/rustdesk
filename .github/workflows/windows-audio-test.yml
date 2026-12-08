@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_COMMIT: 599588271e97f0d05772ca8ba80a3776c6a3039d
+  SOURCE_COMMIT: daea1fb7a446cd21d6d9a9e228372aa8ae819a2c
   SCITER_RUST_VERSION: "1.75"
   FLUTTER_VERSION: "3.24.5"
   LLVM_VERSION: "15.0.6"
