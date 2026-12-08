@@ -178,10 +178,15 @@ def run(dll, player):
 
 def build_test_tools(directory):
     test_dir = Path(__file__).resolve().parent
-    native = test_dir.parents[1] / "src" / "platform" / "windows_filtered_audio.cpp"
+    platform = test_dir.parents[1] / "src" / "platform"
+    native = platform / "windows_filtered_audio.cpp"
+    policy_test = platform / "windows" / "tests" / "filtered_audio_policy.cpp"
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
     if not shutil.which("cl.exe"):
         raise SystemExit("Run in the x64 Visual Studio Developer Command Prompt with a Windows SDK.")
+    subprocess.run(["cl.exe", "/nologo", "/std:c++17", "/EHsc", "/O2", "/W4", policy_test,
+                    "/link", "/OUT:policy_test.exe", "ole32.lib"], cwd=directory, check=True)
+    subprocess.run([directory / "policy_test.exe"], cwd=directory, check=True)
     subprocess.run(["cl.exe", "/nologo", "/std:c++17", "/EHsc", "/O2", "/W4", "/LD",
                     "/DRD_AUDIO_TEST_DLL", native, "/link", "/OUT:filtered.dll",
                     "ole32.lib", "uuid.lib", "mmdevapi.lib"], cwd=directory, check=True)
