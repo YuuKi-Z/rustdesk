@@ -25,12 +25,12 @@ def player(root, label):
         buf = array('h', (round(1400 * math.sin(2 * math.pi * TONES[label] * t / RATE)) for t in range(RATE)))
         with wave.open(str(wav),'wb') as f:
             f.setparams((1,2,RATE,0,'NONE',''))
-            for _ in range(60): f.writeframes(buf.tobytes())
+            for _ in range(240): f.writeframes(buf.tobytes())
     return subprocess.Popen([bin, '--playback', '--file-format=wav', '--latency-msec=30', '--device', 'qa_main', str(wav)])
 
 def check(rec, wanted, phase):
     with rec.ready:
-        target = rec.frames + 140
+        target = rec.frames + (55 if phase.startswith('variant:') else 140)
         if not rec.ready.wait_for(lambda: rec.frames >= target or rec.poll() is not None,timeout=6): raise TimeoutError(phase)
         if rec.poll() is not None: raise RuntimeError('recorder closed')
         buf = b''.join(rec.tail)
@@ -44,6 +44,7 @@ def check(rec, wanted, phase):
         return 2*math.hypot(re, im)/len(mono)
     levels = {label:round(level(freq),5) for label,freq in TONES.items()}
     print(phase,levels,'rms',round(rms,5), flush=True)
+    if phase.startswith('variant:'): return levels
     for k,value in levels.items():
         if not ((value > .018) if k in wanted else (value < .001)): raise RuntimeError((phase, k, value))
     if not wanted and rms > .001: raise RuntimeError(('silence', rms))
@@ -126,34 +127,25 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
     late=start('late')
     check(waiting,{'late'},'first selected playback starts during prolonged silence')
     stop_process(waiting)
-    three=record(['rdchat'])
-    for window in range(10):
-        levels=check(three,{'game','music','late'},'three allowed '+str(window))
-        if any(not .034 < levels[k] < .052 for k in ['game','music','late']):
-            raise RuntimeError(('three-source amplitude drift',window,levels))
-    stop_process(three)
-    reference=measure('qa_main')
-    print('host final mix',reference,flush=True)
-    if min(reference.values()) < .015: raise RuntimeError(reference)
-    if os.environ.get('QA_PULSE_BACKEND') == 'pipewire':
-        TONES['native'] = 2800
-        path=root/'native.wav'
-        with wave.open(str(path),'wb') as f:
-            f.setparams((1,2,RATE,0,'NONE',''))
-            buf=array('h',(round(1400*math.sin(2*math.pi*2800*t/RATE)) for t in range(RATE)))
-            for _ in range(30): f.writeframes(buf.tobytes())
-        native=subprocess.Popen(['pw-play','--target','qa_main',str(path)])
-        stack.callback(stop_process,native)
-        time.sleep(.5)
-        rows=json.loads(subprocess.check_output(['pactl','--format=json','list','sink-inputs']))
-        clients=json.loads(subprocess.check_output(['pactl','--format=json','list','clients']))
-        print('native owner properties',[(row['index'],row['properties'].get('application.name'),row['properties'].get('application.process.binary'),row['properties'].get('application.process.id')) for row in clients],flush=True)
-        print('playback owners',[(row['index'],row.get('client'),row['properties'].get('application.name')) for row in rows],flush=True)
-        print('native playback properties',
-              [{k:v for k,v in r['properties'].items() if k in ('application.process.binary','application.name','node.name','application.process.id','application.id')} for r in rows],flush=True)
-        names=json.loads(subprocess.check_output([exe,'--list'],text=True))
-        native_names=[name for name in names if name in ('pw-play','pw-cat')]
-        if len(native_names)!=1: raise RuntimeError(('native playback name', names))
-        print('native host reference', measure('qa_main'),flush=True)
-        native_reader=record({'v':2,'mode':'include','apps':native_names})
-        check(native_reader,{'native'},'include native PipeWire program')
+    result = {}
+    for variant in os.environ["SCHEDULE_VARIANTS"].split():
+        os.environ["QA_DIRECT_VARIANT"] = variant
+        three=record(['rdchat'])
+        levels=[]
+        for window in range(14):
+            row=check(three,{'game','music','late'},'variant:'+variant+' '+str(window))
+            levels.append(row)
+        dump=json.loads(subprocess.check_output(['pw-dump']))
+        nodes={}
+        links=[]
+        for o in dump:
+            props=o.get('info',{}).get('props',{})
+            if o['type'].endswith(':Node'):
+                if props.get('media.class','') in ('Stream/Output/Audio','Stream/Input/Audio','Audio/Sink','Audio/Source'):
+                    nodes[o['id']]={k:v for k,v in props.items() if k in ('application.name','application.process.binary','media.class','node.name','client.id','node.group','node.latency','node.passive','node.want-driver','node.rate','target.object','clock.name','priority.driver','pulse.attr.fragsize')}
+            if o['type'].endswith(':Link'):
+                links.append([o['info'].get('output-node-id'),o['info'].get('input-node-id'),o['info'].get('state'),props.get('link.passive')])
+        result[variant]=dict(levels=levels,nodes=nodes,links=links)
+        Path('result.json').write_text(json.dumps(result))
+        stop_process(three)
+        time.sleep(.35)

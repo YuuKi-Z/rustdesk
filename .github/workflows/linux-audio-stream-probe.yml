@@ -1,44 +1,36 @@
-name: Test RustDesk application audio mixer
+name: Compare app-targeted PipeWire stream scheduling
 on:
   push:
-    branches: [ci/linux-audio-mixer]
+    branches: [ci/linux-audio-direct-graph]
 permissions:
   contents: read
 jobs:
-  monitor:
+  compare:
     if: github.repository == 'YuuKi-Z/rustdesk'
-    timeout-minutes: 8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     strategy:
-      max-parallel: 1
+      max-parallel: 2
       fail-fast: false
       matrix:
-        include:
-          - backend: pulse
-            os: ubuntu-22.04
-            packages: pulseaudio
-          - backend: pipewire
-            os: ubuntu-24.04
-            packages: pipewire pipewire-pulse wireplumber
-    runs-on: ${{ matrix.os }}
+        variants:
+          - "baseline passive group private"
+          - "f20 f5 f32 private-passive noadjust"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-      - name: Install backend
-        shell: bash
+      - name: Install isolated audio stack
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
-      - name: Compile the production mixer against the client dependency
+          sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev pipewire pipewire-pulse wireplumber
+      - run: cargo build --manifest-path fixture/Cargo.toml --release
+      - name: Test eligible playback only
         env:
-          SOURCE_COMMIT: daea1fb7a446cd21d6d9a9e228372aa8ae819a2c
-        run: |
-          git fetch --no-tags --depth=1 origin "$SOURCE_COMMIT"
-          for path in app_policy.rs linux_capture.rs; do
-            git show "$SOURCE_COMMIT:src/server/audio_service/$path" > "fixture/src/$path"
-          done
-          cargo test --manifest-path fixture/Cargo.toml --release
-          cargo build --manifest-path fixture/Cargo.toml --release
-      - name: Check independent PCM and unchanged mixed output
-        shell: bash
-        run: dbus-run-session -- bash session.sh ${{ matrix.backend }}
+          SCHEDULE_VARIANTS: ${{ matrix.variants }}
+        run: dbus-run-session -- bash session.sh pipewire
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trace-${{ strategy.job-index }}
+          path: result*.json
