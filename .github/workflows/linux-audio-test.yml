@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  SOURCE_COMMIT: 138b2e151abdfc788badcdb795c1fa935b17d318
+  SOURCE_COMMIT: daea1fb7a446cd21d6d9a9e228372aa8ae819a2c
   RUST_VERSION: '1.75'
   FLUTTER_VERSION: '3.24.5'
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
