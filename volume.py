@@ -88,7 +88,7 @@ def measure(label, ref, mix, kind="match"):
     elif kind == "match":
         ok = min(r) > .0001 and all(v is not None and .92 < v < 1.08 for v in ratios)
     else:
-        ok = all(abs(a - b) < .00001 or (v is not None and .92 < v < 1.08) for a, b, v in zip(r, m, ratios))
+        ok = max(*r, *m) < 1e-7
     row = dict(case=label, reference=[round(x, 8) for x in r], filtered=[round(x,8) for x in m], ratio=ratios, passed=ok)
     print("VOLUME_PROBE", json.dumps(row), flush=True)
     return row
@@ -120,7 +120,9 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         ("stereo_monitor", "set-source-volume", [MONITOR, "40%", "80%"], "match"),
         ("mute_monitor", "set-source-mute", [MONITOR, "1"], "mute"),
         ("unmute_monitor", "set-source-mute", [MONITOR, "0"], "match"),
+        ("stereo_both_controls", "set-sink-volume", [SINK, "85%", "65%"], "match"),
         ("restore_monitor", "set-source-volume", [MONITOR, "100%"], "match"),
+        ("reset_output", "set-sink-volume", [SINK, "100%"], "match"),
     ]:
         pactl(command, *args)
         rows.append(measure(label, ref, mix, kind))

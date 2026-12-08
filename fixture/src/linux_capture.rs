@@ -17,7 +17,7 @@ use pulse::{
     proplist::Proplist,
     sample::{Format, Spec},
     stream::{FlagSet, PeekResult, State as StreamState, Stream},
-    volume::VolumeLinear,
+    volume::{ChannelVolumes, VolumeLinear},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -50,27 +50,29 @@ struct Playback {
     muted: bool,
 }
 
-fn software_sink_gain(sink: &SinkInfo<'_>) -> Option<[f32; 2]> {
-    // A direct recording already incorporates the playback stream and monitor
-    // source gain. The ordinary monitor also includes the sink's software mix,
-    // before physical output controls are applied.
-    if sink.mute && !sink.flags.contains(SinkFlagSet::HW_MUTE_CTRL) {
-        return Some([0.; 2]);
-    }
-    if sink.flags.contains(SinkFlagSet::HW_VOLUME_CTRL) {
-        return Some([1.; 2]);
-    }
-    let mut volume = sink.volume;
-    if !sink.channel_map.is_valid() || !volume.is_valid() || volume.len() != sink.channel_map.len() {
+fn stereo_gain(mut volume: ChannelVolumes, map: &Map) -> Option<[f32; 2]> {
+    if !map.is_valid() || !volume.is_valid() || !volume.is_compatible_with_cm(map) {
         return None;
     }
     let mut stereo = Map::default();
-    volume.remap(&sink.channel_map, stereo.init_stereo());
+    volume.remap(map, stereo.init_stereo());
     let channels = volume.get();
     Some([
         VolumeLinear::from(channels[0]).0 as f32,
         VolumeLinear::from(channels[1]).0 as f32,
     ])
+}
+
+fn software_sink_gain(sink: &SinkInfo<'_>) -> Option<[f32; 2]> {
+    // The ordinary monitor includes the software sink mix, before physical
+    // gain. PulseAudio also copies the reported hardware mute to soft_muted.
+    if sink.mute {
+        return Some([0.; 2]);
+    }
+    if sink.flags.contains(SinkFlagSet::HW_VOLUME_CTRL) {
+        return Some([1.; 2]);
+    }
+    stereo_gain(sink.volume, &sink.channel_map)
 }
 
 #[derive(Clone)]
@@ -79,6 +81,7 @@ struct Source {
     description: String,
     sink: Option<u32>,
     sink_name: Option<String>,
+    direct_monitor_gain: Option<[f32; 2]>,
 }
 
 struct Pulse {
@@ -144,11 +147,14 @@ impl Pulse {
     fn sink_gain(&mut self, sink: u32) -> ResultType<[f32; 2]> {
         let result = Rc::new(Cell::new(None));
         let gain = result.clone();
-        let op = self.context.introspect().get_sink_info_by_index(sink, move |item| {
-            if let ListResult::Item(info) = item {
-                gain.set(software_sink_gain(info));
-            }
-        });
+        let op = self
+            .context
+            .introspect()
+            .get_sink_info_by_index(sink, move |item| {
+                if let ListResult::Item(info) = item {
+                    gain.set(software_sink_gain(info));
+                }
+            });
         self.finish(op)?;
         result.get().context("Output device volume is unavailable")
     }
@@ -196,6 +202,17 @@ impl Pulse {
                             description: source.description.as_deref().unwrap_or("").to_owned(),
                             sink: source.monitor_of_sink,
                             sink_name: source.monitor_of_sink_name.as_deref().map(str::to_owned),
+                            // PulseAudio applies monitor source gain to direct streams.
+                            // PipeWire taps the playback node upstream of this control.
+                            direct_monitor_gain: if source.driver.as_deref() == Some("PipeWire") {
+                                if source.mute {
+                                    Some([0.; 2])
+                                } else {
+                                    stereo_gain(source.volume, &source.channel_map)
+                                }
+                            } else {
+                                Some([1.; 2])
+                            },
                         });
                     }
                 }
@@ -340,7 +357,7 @@ pub(crate) struct Mixer {
     policy: AppPolicy,
     description: String,
     monitor: String,
-    sink_gain: [f32; 2],
+    output_gain: [f32; 2],
     changed: Rc<Cell<bool>>,
     removed: Rc<RefCell<Vec<u32>>>,
     last_refresh: Instant,
@@ -381,7 +398,7 @@ impl Mixer {
             policy,
             description,
             monitor: source.name,
-            sink_gain: [0.; 2],
+            output_gain: [0.; 2],
             changed,
             removed,
             last_refresh: Instant::now(),
@@ -393,7 +410,11 @@ impl Mixer {
         let sink = source
             .sink
             .context("The selected output monitor disappeared")?;
-        self.sink_gain = self.pulse.sink_gain(sink)?;
+        let sink_gain = self.pulse.sink_gain(sink)?;
+        let monitor_gain = source
+            .direct_monitor_gain
+            .context("Output monitor volume is unavailable")?;
+        self.output_gain = [sink_gain[0] * monitor_gain[0], sink_gain[1] * monitor_gain[1]];
         if self.monitor != source.name {
             self.recordings.clear();
             self.monitor = source.name;
@@ -465,8 +486,8 @@ impl Mixer {
             }
         });
         for pair in out.chunks_exact_mut(2) {
-            pair[0] = (pair[0] * self.sink_gain[0]).clamp(-1., 1.);
-            pair[1] = (pair[1] * self.sink_gain[1]).clamp(-1., 1.);
+            pair[0] = (pair[0] * self.output_gain[0]).clamp(-1., 1.);
+            pair[1] = (pair[1] * self.output_gain[1]).clamp(-1., 1.);
         }
         Ok(())
     }
