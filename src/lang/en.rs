@@ -296,8 +296,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "For unattended access on Wayland, try DRM screen capture, or use X11 if it does not work."),
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
-        ("audio-exclusion-tip", "Select the applications to leave out of remote audio. Selections are remembered by executable name."),
-        ("audio-exclusion-windows-version", "Excluding application audio requires Windows build 20348 or later."),
+        ("audio-exclusion-windows-version", "Application audio filtering requires Windows build 20348 or later."),
         ("audio-exclusion-list-error", "Could not list running applications. Use the file picker to add an executable."),
+        ("audio-applications-scope-tip", "Selections match all processes with the same .exe filename and their child processes. You can also select a file for an application that is closed."),
+        ("audio-include-empty-tip", "With no applications selected, remote audio is silent."),
+        ("audio-policy-unsupported", "This application audio setting cannot be edited by this version. Open it with a compatible version."),
+        ("audio-policy-changed", "The audio setting changed while this window was open. Reopen it to edit the current setting."),
     ].iter().cloned().collect();
 }
