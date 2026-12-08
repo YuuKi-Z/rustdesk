@@ -65,7 +65,7 @@ def stop_player(proc):
 
 
 class Probe:
-    def __init__(self, library, names):
+    def __init__(self, library, names, *, include=False):
         self.stop_event = threading.Event()
         self.active = threading.Event()
         self.result = None
@@ -81,7 +81,8 @@ class Probe:
         self.callback = SAMPLES(self.measure)
         filters = "\n".join(f"test-{name}.exe" for name in names)
         def capture():
-            self.result = library.rd_filtered_audio_run(filters, None, self.stop_callback, self.callback)
+            self.result = library.rd_filtered_audio_run_mode(
+                int(include), filters, None, self.stop_callback, self.callback)
         self.worker = threading.Thread(target=capture, daemon=True)
         self.worker.start()
         if not self.active.wait(8):
@@ -121,11 +122,32 @@ class Probe:
         if self.result != 0:
             raise RuntimeError(f"Audio capture failed: HRESULT=0x{self.result & 0xffffffff:08x}")
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def verify_mix(probe, report, baseline, label, allowed, excluded, action=None):
+    levels = probe.sample(action=action)
+    ratios = {n: round(statistics.median(v) / baseline[n], 4) for n, v in levels.items()}
+    peaks = {n: round(max(levels[n]) / baseline[n], 4) for n in excluded}
+    report[label] = {"median_ratio": ratios, "peak_excluded_ratio": peaks}
+    print(label, report[label], flush=True)
+    for n in allowed:
+        if not 0.80 <= ratios[n] <= 1.20:
+            raise RuntimeError(f"{label}: unexpected level for allowed {n}: {ratios[n]}")
+    for n in excluded:
+        if peaks[n] > 0.02:
+            raise RuntimeError(f"{label}: detected excluded {n}: {peaks[n]}")
+
 
 def run(dll, player):
     library = ctypes.CDLL(str(dll.resolve()))
-    library.rd_filtered_audio_run.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, STOP, SAMPLES]
-    library.rd_filtered_audio_run.restype = ctypes.c_long
+    library.rd_filtered_audio_run_mode.argtypes = [
+        ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_void_p, STOP, SAMPLES]
+    library.rd_filtered_audio_run_mode.restype = ctypes.c_long
     report = {}
     with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
         directory = Path(temp)
@@ -137,42 +159,45 @@ def run(dll, player):
             players[name] = proc
         for name in FREQUENCIES:
             launch(name)
-        probe = Probe(library, ["nonexistent"])
-        try:
+        with Probe(library, ["nonexistent"]) as probe:
             time.sleep(1.0)
             baseline = {n: statistics.median(v) for n, v in probe.sample().items()}
-        finally:
-            probe.close()
         report["baseline_amplitudes"] = baseline
         print("baseline", baseline, flush=True)
         if min(baseline.values()) < 0.00005:
             raise RuntimeError("One or more reference signals could not be detected")
         stop_player(players["late"])
-        probe = Probe(library, ["chat", "music"])
-        try:
-            def verify(label, allowed, excluded, action=None):
-                levels = probe.sample(action=action)
-                ratios = {n: round(statistics.median(v) / baseline[n], 4) for n, v in levels.items()}
-                peaks = {n: round(max(levels[n]) / baseline[n], 4) for n in excluded}
-                report[label] = {"median_ratio": ratios, "peak_excluded_ratio": peaks}
-                print(label, report[label], flush=True)
-                for n in allowed:
-                    if not 0.80 <= ratios[n] <= 1.20:
-                        raise RuntimeError(f"{label}: unexpected level for allowed {n}: {ratios[n]}")
-                for n in excluded:
-                    if peaks[n] > 0.02:
-                        raise RuntimeError(f"{label}: detected excluded {n}: {peaks[n]}")
+        def verify(probe, label, allowed, excluded, action=None):
+            verify_mix(probe, report, baseline, label, allowed, excluded, action)
+
+        with Probe(library, ["chat", "music"]) as probe:
             time.sleep(1.0)
-            verify("two_excluded", ["game"], ["chat", "music"])
+            verify(probe, "two_excluded", ["game"], ["chat", "music"])
             def restart_chat():
                 stop_player(players["chat"])
                 launch("chat")
-            verify("restarted_excluded", ["game"], ["chat", "music"], restart_chat)
+            verify(probe, "restarted_excluded", ["game"], ["chat", "music"], restart_chat)
             launch("late")
             time.sleep(1.2)
-            verify("new_allowed", ["game", "late"], ["chat", "music"])
-        finally:
-            probe.close()
+            verify(probe, "new_allowed", ["game", "late"], ["chat", "music"])
+
+        stop_player(players["music"])
+        stop_player(players["late"])
+        with Probe(library, ["game", "music"], include=True) as probe:
+            time.sleep(1.0)
+            verify(probe, "selected_app_offline", ["game"], ["chat", "music", "late"])
+            launch("music")
+            launch("late")
+            time.sleep(1.2)
+            verify(probe, "new_selected_and_unselected_apps", ["game", "music"], ["chat", "late"])
+            stop_player(players["game"])
+            launch("game")
+            time.sleep(1.2)
+            verify(probe, "selected_game_restarted", ["game", "music"], ["chat", "late"])
+
+        for label, names in (("include_empty", []), ("include_absent", ["nonexistent"])):
+            with Probe(library, names, include=True) as probe:
+                verify(probe, label, [], FREQUENCIES)
     return report
 
 

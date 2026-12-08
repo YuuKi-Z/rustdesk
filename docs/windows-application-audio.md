@@ -1,12 +1,20 @@
-# Exclude applications from Windows system sound
+# Choose which Windows applications to share
 
 On the computer sharing its screen, open **Settings → General → Audio Input
-Device**, select **System Sound**, and choose **Exclude applications from system
-sound**. Select the executables to exclude, then choose **Apply**. Use the search
-field for running programs or **Choose .exe files** for an application that is
-closed. Clear all selections and apply to restore ordinary system sound.
+Device**, select **System Sound**, then open **Application audio**. Choose a mode
+and click **Apply**.
 
-For example, select `oopz.exe` and leave your game unselected. In the usual
+| Mode | What the remote viewer hears |
+| --- | --- |
+| All system sound | The ordinary RustDesk system audio. |
+| Exclude selected applications | Audio from the other eligible applications. |
+| Only selected applications | Audio from the selected, running applications. An empty list shares silence. |
+
+Search the list for running programs or use **Choose .exe files** to select
+an application that is closed. **Cancel** keeps the current mix.
+
+For example, in **Exclude selected applications**, select `oopz.exe` and
+leave your game unselected. In the usual
 setup where the game and Oopz run independently, you hear both in your headset.
 Your friend hears the game through RustDesk and your conversation through Oopz.
 Only the sharing computer needs the modified client. The filter requires Windows
@@ -33,7 +41,9 @@ build 20348 or later.
 With a second client, listen to the game and voice chat together. Apply the
 exclusions, restart the voice app, then start another permitted player. Check
 that the shared game and new player remain audible and the selected apps
-remain absent. Clearing the selections should restore the original mix.
+remain absent. Switch to **Only selected applications** and select just the
+game. The other player should disappear from the remote audio. Clear this list
+to share silence. Switch to **All system sound** to restore the original mix.
 
 For a repeatable capture test with four distinguishable tone players, run
 `python res/windows_audio_test/test_filtered_audio.py` from an x64 Visual Studio
