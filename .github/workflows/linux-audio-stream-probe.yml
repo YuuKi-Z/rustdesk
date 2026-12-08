@@ -1,7 +1,7 @@
-name: Test RustDesk application audio mixer
+name: Measure RustDesk application audio volume
 on:
   push:
-    branches: [ci/linux-audio-mixer]
+    branches: [ci/linux-audio-volume-check-1e3f130]
 permissions:
   contents: read
 jobs:
@@ -9,7 +9,7 @@ jobs:
     if: github.repository == 'YuuKi-Z/rustdesk'
     timeout-minutes: 8
     strategy:
-      max-parallel: 1
+      max-parallel: 2
       fail-fast: false
       matrix:
         include:
@@ -31,6 +31,10 @@ jobs:
           sudo apt-get install --no-install-recommends -y dbus pulseaudio-utils libpulse-dev ${{ matrix.packages }}
       - name: Compile the production mixer against the client dependency
         run: cargo build --manifest-path fixture/Cargo.toml --release
-      - name: Check independent PCM and unchanged mixed output
+      - name: Measure matched system-monitor and filtered-stream RMS
         shell: bash
         run: dbus-run-session -- bash session.sh ${{ matrix.backend }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: volume-${{ matrix.backend }}
+          path: volume-results.json

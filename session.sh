@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mode="${1:?pass pulse or pipewire}"
-probe_path="$(cd "$(dirname "$0")" && pwd)/mixer.py"
+probe_path="$(cd "$(dirname "$0")" && pwd)/volume.py"
 [[ "$(id -u)" != 0 ]]
 runtime="$(mktemp -d)"
 export XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state" XDG_CACHE_HOME="$runtime/cache"

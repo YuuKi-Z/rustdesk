@@ -1,4 +1,11 @@
 extern crate self as hbb_common;
+#[macro_export]
+macro_rules! throttled_log {
+    ($rate:expr, $level:ident, $($args:tt)*) => {{
+        let _ = $rate;
+        eprintln!($($args)*);
+    }}
+}
 pub use anyhow;
 pub type ResultType<T> = anyhow::Result<T>;
 mod app_policy;

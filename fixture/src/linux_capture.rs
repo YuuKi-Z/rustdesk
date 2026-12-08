@@ -1,5 +1,8 @@
 use super::app_policy::AppPolicy;
-use hbb_common::{anyhow::{anyhow, bail, Context as _}, ResultType};
+use hbb_common::{
+    anyhow::{anyhow, bail, Context as _},
+    ResultType,
+};
 use pulse::{
     callbacks::ListResult,
     context::{
@@ -26,7 +29,10 @@ const FRAME: usize = 480 * 2;
 const QUEUE_LIMIT: usize = FRAME * 8;
 
 pub(crate) fn valid_id(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 255 && !name.contains('/') && !name.chars().any(char::is_control)
+    !name.is_empty()
+        && name.len() <= 255
+        && !name.contains('/')
+        && !name.chars().any(char::is_control)
 }
 
 fn application(input: &SinkInputInfo<'_>) -> Option<String> {
@@ -75,7 +81,10 @@ impl Pulse {
                 _ => bail!("PulseAudio mainloop stopped"),
             }
         }
-        if matches!(self.context.get_state(), ContextState::Failed | ContextState::Terminated) {
+        if matches!(
+            self.context.get_state(),
+            ContextState::Failed | ContextState::Terminated
+        ) {
             bail!("PulseAudio disconnected");
         }
         Ok(())
@@ -85,8 +94,12 @@ impl Pulse {
         let deadline = Instant::now() + Duration::from_secs(2);
         while !complete(self) {
             self.dispatch()?;
-            if complete(self) { break; }
-            if Instant::now() >= deadline { bail!("PulseAudio request timed out"); }
+            if complete(self) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                bail!("PulseAudio request timed out");
+            }
             thread::sleep(Duration::from_millis(1));
         }
         Ok(())
@@ -97,43 +110,61 @@ impl Pulse {
             op.cancel();
             return Err(err);
         }
-        if op.get_state() != OperationState::Done { bail!("PulseAudio request was cancelled"); }
+        if op.get_state() != OperationState::Done {
+            bail!("PulseAudio request was cancelled");
+        }
         Ok(())
     }
 
     fn playbacks(&mut self) -> ResultType<Vec<Playback>> {
         let result = Rc::new(RefCell::new(Some(Vec::new())));
         let rows = result.clone();
-        let op = self.context.introspect().get_sink_input_info_list(move |item| {
-            match item {
+        let op = self
+            .context
+            .introspect()
+            .get_sink_input_info_list(move |item| match item {
                 ListResult::Item(input) => {
-                    if let (Some(rows), Some(name)) = (rows.borrow_mut().as_mut(), application(input)) {
-                        rows.push(Playback { index: input.index, sink: input.sink, application: name,
-                                             muted: input.mute || input.corked });
+                    if let (Some(rows), Some(name)) =
+                        (rows.borrow_mut().as_mut(), application(input))
+                    {
+                        rows.push(Playback {
+                            index: input.index,
+                            sink: input.sink,
+                            application: name,
+                            muted: input.mute || input.corked,
+                        });
                     }
                 }
                 ListResult::Error => *rows.borrow_mut() = None,
                 ListResult::End => {}
-            }
-        });
+            });
         self.finish(op)?;
-        let rows = result.take().context("Could not enumerate application playback")?;
+        let rows = result
+            .take()
+            .context("Could not enumerate application playback")?;
         Ok(rows)
     }
 
     fn sources(&mut self) -> ResultType<Vec<Source>> {
         let result = Rc::new(RefCell::new(Some(Vec::new())));
         let rows = result.clone();
-        let op = self.context.introspect().get_source_info_list(move |item| match item {
-            ListResult::Item(source) => {
-                if let (Some(rows), Some(name)) = (rows.borrow_mut().as_mut(), &source.name) {
-                    rows.push(Source { name: name.to_string(), description: source.description.as_deref().unwrap_or("").to_owned(),
-                        sink: source.monitor_of_sink, sink_name: source.monitor_of_sink_name.as_deref().map(str::to_owned) });
+        let op = self
+            .context
+            .introspect()
+            .get_source_info_list(move |item| match item {
+                ListResult::Item(source) => {
+                    if let (Some(rows), Some(name)) = (rows.borrow_mut().as_mut(), &source.name) {
+                        rows.push(Source {
+                            name: name.to_string(),
+                            description: source.description.as_deref().unwrap_or("").to_owned(),
+                            sink: source.monitor_of_sink,
+                            sink_name: source.monitor_of_sink_name.as_deref().map(str::to_owned),
+                        });
+                    }
                 }
-            }
-            ListResult::Error => *rows.borrow_mut() = None,
-            ListResult::End => {}
-        });
+                ListResult::Error => *rows.borrow_mut() = None,
+                ListResult::End => {}
+            });
         self.finish(op)?;
         let rows = result.take().context("Could not enumerate audio sources")?;
         Ok(rows)
@@ -143,8 +174,12 @@ impl Pulse {
         let sources = self.sources()?;
         if !description.is_empty() {
             let mut matching = sources.into_iter().filter(|s| s.description == description);
-            let first = matching.next().context("Selected audio source is unavailable")?;
-            if matching.next().is_some() { bail!("Ambiguous audio source description"); }
+            let first = matching
+                .next()
+                .context("Selected audio source is unavailable")?;
+            if matching.next().is_some() {
+                bail!("Ambiguous audio source description");
+            }
             return Ok(first);
         }
         let result = Rc::new(RefCell::new(None));
@@ -154,18 +189,28 @@ impl Pulse {
         });
         self.finish(op)?;
         let name = result.take().context("No default audio output")?;
-        sources.into_iter().find(|s| s.sink.is_some() && s.sink_name.as_deref() == Some(&name))
+        sources
+            .into_iter()
+            .find(|s| s.sink.is_some() && s.sink_name.as_deref() == Some(&name))
             .context("No monitor for the default audio output")
     }
 }
 
 pub(crate) fn list_applications() -> ResultType<BTreeSet<String>> {
-    Ok(Pulse::connect()?.playbacks()?.into_iter().map(|p| p.application).collect())
+    Ok(Pulse::connect()?
+        .playbacks()?
+        .into_iter()
+        .map(|p| p.application)
+        .collect())
 }
 
 pub(crate) fn list_monitor_descriptions() -> ResultType<Vec<String>> {
-    Ok(Pulse::connect()?.sources()?.into_iter().filter(|s| s.sink.is_some())
-        .map(|s| s.description).collect())
+    Ok(Pulse::connect()?
+        .sources()?
+        .into_iter()
+        .filter(|s| s.sink.is_some())
+        .map(|s| s.description)
+        .collect())
 }
 
 struct Recording {
@@ -179,17 +224,37 @@ impl Recording {
         let mut properties = Proplist::new().context("Could not allocate stream properties")?;
         // PipeWire must leave a lost target disconnected while the server processes its removal.
         for key in ["node.dont-fallback", "node.dont-reconnect"] {
-            properties.set_str(key, "true").map_err(|_| anyhow!("Could not set {key}"))?;
+            properties
+                .set_str(key, "true")
+                .map_err(|_| anyhow!("Could not set {key}"))?;
         }
-        let spec = Spec { format: Format::F32le, channels: 2, rate: 48_000 };
-        let mut stream = Stream::new_with_proplist(context, "Shared application", &spec, None, &mut properties)
-            .context("Could not allocate application recording stream")?;
+        let spec = Spec {
+            format: Format::F32le,
+            channels: 2,
+            rate: 48_000,
+        };
+        let mut stream =
+            Stream::new_with_proplist(context, "Shared application", &spec, None, &mut properties)
+                .context("Could not allocate application recording stream")?;
         // Bind to the sink input *before* connecting. An ordinary monitor here would share every app.
         stream.set_monitor_stream(playback.index)?;
-        let buffer = BufferAttr { maxlength: (QUEUE_LIMIT * 4) as u32, fragsize: (FRAME * 4) as u32,
-            tlength: u32::MAX, minreq: u32::MAX, prebuf: u32::MAX };
-        stream.connect_record(Some(monitor), Some(&buffer), FlagSet::DONT_MOVE | FlagSet::ADJUST_LATENCY)?;
-        Ok(Self { stream, application: playback.application, queued: VecDeque::with_capacity(QUEUE_LIMIT) })
+        let buffer = BufferAttr {
+            maxlength: (QUEUE_LIMIT * 4) as u32,
+            fragsize: (FRAME * 4) as u32,
+            tlength: u32::MAX,
+            minreq: u32::MAX,
+            prebuf: u32::MAX,
+        };
+        stream.connect_record(
+            Some(monitor),
+            Some(&buffer),
+            FlagSet::DONT_MOVE | FlagSet::ADJUST_LATENCY,
+        )?;
+        Ok(Self {
+            stream,
+            application: playback.application,
+            queued: VecDeque::with_capacity(QUEUE_LIMIT),
+        })
     }
 
     fn mix(&mut self, frame: &mut [f32; FRAME]) -> ResultType<()> {
@@ -201,17 +266,26 @@ impl Recording {
         while self.stream.readable_size().unwrap_or(0) > 0 {
             match self.stream.peek()? {
                 PeekResult::Empty => break,
-                PeekResult::Hole(bytes) => self.queued.extend(std::iter::repeat(0.).take((bytes / 4).min(QUEUE_LIMIT))),
+                PeekResult::Hole(bytes) => self
+                    .queued
+                    .extend(std::iter::repeat(0.).take((bytes / 4).min(QUEUE_LIMIT))),
                 PeekResult::Data(bytes) => {
                     let skip = bytes.len().saturating_sub(QUEUE_LIMIT * 4);
-                    self.queued.extend(bytes[skip..].chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])));
+                    self.queued.extend(
+                        bytes[skip..]
+                            .chunks_exact(4)
+                            .map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])),
+                    );
                 }
             }
             self.stream.discard()?;
             let overflow = self.queued.len().saturating_sub(QUEUE_LIMIT);
             self.queued.drain(..overflow);
         }
-        for (dst, sample) in frame.iter_mut().zip(self.queued.drain(..self.queued.len().min(FRAME))) {
+        for (dst, sample) in frame
+            .iter_mut()
+            .zip(self.queued.drain(..self.queued.len().min(FRAME)))
+        {
             *dst += sample;
         }
         Ok(())
@@ -244,25 +318,42 @@ impl Mixer {
         let changed = Rc::new(Cell::new(true));
         let removed = Rc::new(RefCell::new(Vec::new()));
         let (dirty, lost) = (changed.clone(), removed.clone());
-        pulse.context.set_subscribe_callback(Some(Box::new(move |facility, event, index| {
-            dirty.set(true);
-            if facility == Some(Facility::SinkInput) && event == Some(Event::Removed) {
-                lost.borrow_mut().push(index);
-            }
-        })));
+        pulse
+            .context
+            .set_subscribe_callback(Some(Box::new(move |facility, event, index| {
+                dirty.set(true);
+                if facility == Some(Facility::SinkInput) && event == Some(Event::Removed) {
+                    lost.borrow_mut().push(index);
+                }
+            })));
         let success = Rc::new(Cell::new(false));
         let ack = success.clone();
-        let mask = InterestMaskSet::SINK_INPUT | InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SERVER;
+        let mask = InterestMaskSet::SINK_INPUT
+            | InterestMaskSet::SINK
+            | InterestMaskSet::SOURCE
+            | InterestMaskSet::SERVER;
         let op = pulse.context.subscribe(mask, move |ok| ack.set(ok));
         pulse.finish(op)?;
-        if !success.get() { bail!("PulseAudio subscription failed"); }
-        Ok(CaptureSource::Applications(Self { recordings: HashMap::new(), pulse, policy, description,
-            monitor: source.name, changed, removed, last_refresh: Instant::now() }))
+        if !success.get() {
+            bail!("PulseAudio subscription failed");
+        }
+        Ok(CaptureSource::Applications(Self {
+            recordings: HashMap::new(),
+            pulse,
+            policy,
+            description,
+            monitor: source.name,
+            changed,
+            removed,
+            last_refresh: Instant::now(),
+        }))
     }
 
     fn refresh(&mut self) -> ResultType<()> {
         let source = self.pulse.source(&self.description)?;
-        let sink = source.sink.context("The selected output monitor disappeared")?;
+        let sink = source
+            .sink
+            .context("The selected output monitor disappeared")?;
         if self.monitor != source.name {
             self.recordings.clear();
             self.monitor = source.name;
@@ -272,18 +363,33 @@ impl Mixer {
             AppPolicy::Exclude(names) => !names.contains(name),
             AppPolicy::All => false,
         };
-        let mut playbacks: HashMap<_, _> = self.pulse.playbacks()?.into_iter()
+        let mut playbacks: HashMap<_, _> = self
+            .pulse
+            .playbacks()?
+            .into_iter()
             .filter(|p| !p.muted && p.sink == sink && allowed(&p.application))
-            .map(|p| (p.index, p)).collect();
+            .map(|p| (p.index, p))
+            .collect();
         self.recordings.retain(|id, r| {
             if playbacks.get(id).map(|p| &p.application) == Some(&r.application) {
                 playbacks.remove(id);
                 true
-            } else { false }
+            } else {
+                false
+            }
         });
         for (id, playback) in playbacks {
-            if let Ok(recording) = Recording::new(&mut self.pulse.context, &self.monitor, playback) {
-                self.recordings.insert(id, recording);
+            match Recording::new(&mut self.pulse.context, &self.monitor, playback) {
+                Ok(recording) => {
+                    self.recordings.insert(id, recording);
+                }
+                Err(err) => hbb_common::throttled_log!(
+                    Duration::from_secs(30),
+                    warn,
+                    "Could not capture playback stream {}: {}",
+                    id,
+                    err
+                ),
             }
         }
         self.last_refresh = Instant::now();
@@ -299,11 +405,28 @@ impl Mixer {
         if self.changed.replace(false) || self.last_refresh.elapsed() >= Duration::from_secs(2) {
             self.refresh()?;
             // Another graph change arrived during introspection. Recheck it before sending samples.
-            if self.changed.get() { out.fill(0.); return Ok(()); }
+            if self.changed.get() {
+                out.fill(0.);
+                return Ok(());
+            }
         }
         out.fill(0.);
-        self.recordings.retain(|_, r| r.mix(out).is_ok());
-        for sample in out { *sample = sample.clamp(-1., 1.); }
+        self.recordings.retain(|id, r| match r.mix(out) {
+            Ok(()) => true,
+            Err(err) => {
+                hbb_common::throttled_log!(
+                    Duration::from_secs(30),
+                    debug,
+                    "Playback stream {} ended: {}",
+                    id,
+                    err
+                );
+                false
+            }
+        });
+        for sample in out {
+            *sample = sample.clamp(-1., 1.);
+        }
         Ok(())
     }
 }
