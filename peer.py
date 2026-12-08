@@ -179,7 +179,7 @@ def run(backend):
     password=secrets.token_urlsafe(24)
     print("::add-mask::"+password)
     featured=bool(os.environ.get("HOST_RUN"))
-    binary=BASE/"host/usr/share/rustdesk/rustdesk" if featured else STOCK
+    binary=Path("/usr/local/lib/rd-audio-test/rustdesk") if featured else STOCK
     host.env["LD_LIBRARY_PATH"]=str(binary.parent/"lib")
     peer.env["LD_LIBRARY_PATH"]=str(STOCK.parent/"lib")
     host_sha=hashlib.sha256((binary.parent/"lib/librustdesk.so").read_bytes()).hexdigest()
@@ -228,6 +228,26 @@ def run(backend):
                 print(json.dumps({"phase":phase,"decoded_levels":measured,"viewer_input_count":len(inputs(peer))}),flush=True)
                 if phase in ("all","restore"):
                     if min(measured.values())<120: raise RuntimeError("Missing stock positive control")
+                    if featured and phase=="all":
+                        # Invoke the real installed administrative CLI against the
+                        # logged-in host. Keep the viewer connected throughout.
+                        cli_env=dict(os.environ, LD_LIBRARY_PATH=host.env["LD_LIBRARY_PATH"])
+                        def command(*args):
+                            return sp.check_output([str(binary),"--option","audio-excluded-apps",*args],
+                                cwd=binary.parent,env=cli_env,text=True,timeout=12).strip()
+                        for name,allowed in [("include",{"game","music"}),("empty",set()),
+                                             ("multiple",{"game","late"}),("restore",set(FREQ))]:
+                            rule=policy(name)
+                            option=json.dumps(rule) if rule is not None else ""
+                            command(option)
+                            if command()!=option: raise RuntimeError("Live setting was not saved: "+name)
+                            time.sleep(1.5)
+                            value=levels(peer)
+                            print(json.dumps({"live_phase":name,"decoded_levels":value}),flush=True)
+                            results["live_"+name]=value
+                            check_filter(value,allowed)
+                            if server.poll() is not None or viewer.poll() is not None:
+                                raise RuntimeError("Peer restarted during a live policy change")
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
                     check_filter(measured,allowed)

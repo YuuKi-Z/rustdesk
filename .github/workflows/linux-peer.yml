@@ -44,6 +44,8 @@ jobs:
           sha256sum -c debian.sha256
           [[ "$(dpkg-deb -f "${debs[0]}" Architecture)" == amd64 ]]
           sudo dpkg-deb -x "${debs[0]}" /opt/rd-audio/host
+          # The stock --option command verifies the same installed binary as the server.
+          sudo cp -a /opt/rd-audio/host/usr/share/rustdesk /usr/local/lib/rd-audio-test
       - name: Connect stock viewer and measure its private playback sink
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,HOST_RUN,HOST_COMMIT ip netns exec rd-audio-e2e python3 -u peer.py ${{ matrix.backend }}
       - name: Preserve PCM measurements
