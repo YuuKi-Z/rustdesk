@@ -224,6 +224,15 @@ jobs:
               git ls-files -z | xargs -0 -r touch -c --
               git submodule foreach --recursive 'git ls-files -z | xargs -0 -r touch -c --'
             fi
+            if [[ "${{ contains(github.event.head_commit.message, '[linux audio unit tests]') }}" == 'true' ]]; then
+              set -eo pipefail
+              cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake ipc::pa::tests -- --nocapture | tee /tmp/audio-ipc-tests.txt
+              grep -F 'a_legacy_helper_streaming_the_whole_sink_is_rejected ... ok' /tmp/audio-ipc-tests.txt
+              grep -F 'typed_acknowledgment_is_required ... ok' /tmp/audio-ipc-tests.txt
+              cargo test --locked --release --lib --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake app_policy::tests -- --nocapture | tee /tmp/audio-policy-tests.txt
+              grep -F 'legacy_and_versioned_modes_have_distinct_empty_semantics ... ok' /tmp/audio-policy-tests.txt
+              exit 0
+            fi
             cargo build --locked --lib $JOBS --features hwcodec,flutter,unix-file-copy-paste,drm,drm-wake --release
             if [ ! -f /opt/artifacts/rd-rust-deps.tar.gz ]; then
               tar czf /opt/artifacts/rd-rust-deps.tar.gz target/release/deps target/release/build target/release/.fingerprint
@@ -315,6 +324,7 @@ jobs:
       # build.py can exit 0 on some inner failures, so check the artifact rather than the status:
       # the deb must carry libdrmtap and a binary that dlopens it.
       - name: Check the deb carries libdrmtap
+        if: ${{ !contains(github.event.head_commit.message, '[linux audio unit tests]') }}
         run: |
           set -euo pipefail
           # Resolve by glob, not from env.VERSION: build.py names the deb from Cargo.toml, so a
@@ -343,12 +353,13 @@ jobs:
         shell: bash
 
       - name: Save Cargo build inputs
-        if: steps.rust-deps.outputs.cache-hit != 'true'
+        if: ${{ !contains(github.event.head_commit.message, '[linux audio unit tests]') && steps.rust-deps.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: /opt/artifacts/rd-rust-deps.tar.gz
           key: rd-linux-rust175-v1-${{ hashFiles('Cargo.lock', 'vcpkg.json') }}
       - name: Validate package and commit
+        if: ${{ !contains(github.event.head_commit.message, '[linux audio unit tests]') }}
         run: |
           set -eu
           test "$(dpkg-deb -f rustdesk-*-x86_64.deb Architecture)" = amd64
@@ -369,6 +380,7 @@ jobs:
           git rev-parse HEAD > BUILD-COMMIT.txt
           sha256sum rustdesk-*-x86_64.deb > debian.sha256
       - name: Upload Linux x64 Debian package
+        if: ${{ !contains(github.event.head_commit.message, '[linux audio unit tests]') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: linux-x64-audio-test-${{ env.SOURCE_COMMIT }}
