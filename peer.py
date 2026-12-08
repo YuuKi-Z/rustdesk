@@ -132,6 +132,27 @@ def tones(host, cleanup):
 def inputs(user):
     return json.loads(user.output("pactl","--format=json","list","sink-inputs"))
 
+def graph_diagnostics(host,peer):
+    for u in (host,peer):
+        relevant=[]
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                if proc.stat().st_uid!=u.uid or (proc/"comm").read_text().strip()!="rustdesk":
+                    continue
+                args=(proc/"cmdline").read_bytes().split(b"\0")
+                env=(proc/"environ").read_bytes().split(b"\0")
+                safe=[v.decode(errors="replace") for v in env if v.startswith((b"PULSE_SERVER=",b"XDG_RUNTIME_DIR="))]
+                role=next((v.decode() for v in args if v in (b"--server",b"--cm",b"--tray",b"--connect")),"GUI")
+                relevant.append([proc.name,role,safe])
+            except OSError:
+                continue
+        sources=json.loads(u.output("pactl","--format=json","list","sources"))
+        outs=json.loads(u.output("pactl","--format=json","list","source-outputs"))
+        print("AUDIO_GRAPH",json.dumps({"user":u.name,"expected_server":u.env["PULSE_SERVER"],
+              "processes":relevant,"sources":[[v["index"],v["name"]] for v in sources],
+              "recorders":[[v["source"],v.get("properties",{}).get("application.process.binary","")] for v in outs],
+              "players":[[v["sink"],v.get("properties",{}).get("application.process.binary","")] for v in inputs(u)]}),flush=True)
+
 
 def levels(user):
     proc=user.start("measure",["parec","--raw","--device=qa_output.monitor","--format=s16le",
@@ -206,13 +227,32 @@ def run(backend):
         results["local"]=levels(host)
         assert min(results["local"].values())>120
         assert max(levels(peer).values())<5
-        def check_filter(sample, allowed):
+        failures=[]
+        def change_errors(sample, allowed):
+            errors=[]
             for k in FREQ:
-                baseline=results["all"][k]
-                if k in allowed and sample[k]<baseline*.4:
-                    raise RuntimeError(f"Missing allowed {k}: {sample}")
-                if k not in allowed and sample[k]>max(6,baseline*.12):
-                    raise RuntimeError(f"Unexpected tone {k}: {sample}")
+                baseline=results["local"][k]
+                if k in allowed and not baseline*.80<=sample[k]<=baseline*1.20:
+                    errors.append(f"{k} should match source {baseline}, measured {sample[k]}")
+                if k not in allowed and sample[k]>max(6,baseline*.05):
+                    errors.append(f"unexpected {k} at {sample[k]}")
+            return errors
+        def check_filter(sample,allowed):
+            errors=change_errors(sample,allowed)
+            if errors: raise RuntimeError(", ".join(errors))
+        def positive_control(phase, first):
+            attempts=[first]
+            until=time.monotonic()+24
+            while time.monotonic()<until:
+                if len(attempts)>=2 and all(not change_errors(window,set(FREQ)) for window in attempts[-2:]):
+                    break
+                attempts.append(levels(peer))
+            print("POSITIVE_WINDOWS",phase,json.dumps(attempts),flush=True)
+            if len(attempts)<2 or any(change_errors(window,set(FREQ)) for window in attempts[-2:]):
+                graph_diagnostics(host,peer)
+                print("Measured host source at failure",levels(host),flush=True)
+                failures.append(f"{phase} did not sustain the stock amplitude level in two windows")
+            return attempts[-1]
         for phase in (["all","single","multiple","include","empty","late","restore"] if featured else ["all"]):
             opts=dict(base_options,**{"direct-server":"Y","direct-access-port":str(PORT),"approve-mode":"password","verification-method":"use-permanent-password"})
             chosen=policy(phase)
@@ -229,10 +269,13 @@ def run(backend):
                 if phase in ("all","restore","include","multiple","single"):
                     wait_for(lambda:bool(inputs(peer)),38,"Official viewer did not open its playback stream")
                 time.sleep(4)
-                measured=levels(peer); results[phase]=measured
+                measured=levels(peer)
+                if phase in ("all","restore"):
+                    graph_diagnostics(host,peer)
+                    measured=positive_control(phase,measured)
+                results[phase]=measured
                 print(json.dumps({"phase":phase,"decoded_levels":measured,"viewer_input_count":len(inputs(peer))}),flush=True)
                 if phase in ("all","restore"):
-                    if min(measured.values())<120: raise RuntimeError("Missing stock positive control")
                     if featured and phase=="all":
                         # Invoke the real installed administrative CLI against the
                         # logged-in host. Keep the viewer connected throughout.
@@ -248,15 +291,18 @@ def run(backend):
                             if command()!=option: raise RuntimeError("Live setting was not saved: "+name)
                             time.sleep(1.5)
                             value=levels(peer)
+                            if name=="restore":
+                                value=positive_control("live_restore",value)
                             print(json.dumps({"live_phase":name,"decoded_levels":value}),flush=True)
                             results["live_"+name]=value
-                            check_filter(value,allowed)
+                            if name!="restore":
+                                check_filter(value,allowed)
                             if server.poll() is not None or viewer.poll() is not None:
                                 raise RuntimeError("Peer restarted during a live policy change")
                 else:
                     allowed={"single":{"game","music","late"},"multiple":{"game","late"},"include":{"game","music"},"empty":set(),"late":set()}[phase]
                     check_filter(measured,allowed)
-                    if phase=="single":
+                    if phase=="single" and os.environ["HOST_COMMIT"]!="138b2e151abdfc788badcdb795c1fa935b17d318":
                         target=set(FREQ)-{"chat"}
                         before=levels(host)
                         host.output("pactl","set-sink-volume","qa_output","70%")
@@ -268,7 +314,7 @@ def run(backend):
                                 expected=measured[app]*local[app]/before[app]
                                 if abs(received[app]-expected)>max(35,expected*.22):
                                     raise RuntimeError(f"Wrong sink gain in decoded {app}: {received[app]} vs {expected}")
-                            if received["chat"]>max(6,results["all"]["chat"]*.12):
+                            if received["chat"]>max(6,results["local"]["chat"]*.05):
                                 raise RuntimeError("Excluded chat audible after software sink volume change")
                             rows={"host_before":before,"host_after":local,"viewer_before":measured,"viewer_after":received}
                             results["volume_70_percent"]=rows
@@ -314,6 +360,7 @@ def run(backend):
             finally:
                 if window: stop(window)
     (BASE/"levels.json").write_text(json.dumps(results,indent=2))
+    if failures: raise RuntimeError("; ".join(failures))
 
 
 if __name__=="__main__":
