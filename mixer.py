@@ -24,7 +24,7 @@ def player(root, label):
         with wave.open(str(wav),'wb') as f:
             f.setparams((1,2,RATE,0,'NONE',''))
             for _ in range(60): f.writeframes(buf.tobytes())
-    return subprocess.Popen([bin, '--playback', '--file-format=wav', '--device', 'qa_main', str(wav)])
+    return subprocess.Popen([bin, '--playback', '--file-format=wav', '--latency-msec=30', '--device', 'qa_main', str(wav)])
 
 def check(rec, wanted, phase):
     # Drain the finite kernel pipe, then measure audio produced after the change.
@@ -62,6 +62,9 @@ with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
         return p
     start('game'); start('chat'); music=start('music')
     time.sleep(.6)
+    baseline = measure('qa_main')
+    print('initial host mix', baseline, flush=True)
+    if any(baseline[k] < .015 for k in ['game', 'chat', 'music']): raise RuntimeError(baseline)
     print('applications',subprocess.check_output([exe,'--list'],text=True),flush=True)
     def record(rule):
         p=subprocess.Popen([exe,json.dumps(rule)],stdout=subprocess.PIPE)
