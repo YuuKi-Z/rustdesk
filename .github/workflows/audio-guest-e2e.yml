@@ -1,7 +1,7 @@
-name: Isolated Windows application audio modes
+name: Windows stock viewer continuous restart capture
 on:
   push:
-    branches: [ci/windows-audio-selection-e2e]
+    branches: [ci/windows-audio-restart-capture]
 permissions:
   contents: read
   actions: read
@@ -24,26 +24,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/audio-e2e/prepare.ps1
-      - name: Authenticated direct connection and receiving-side audio measurement
-        if: env.EXCLUSION_CONTROL != '1'
+      - name: Record isolated official viewer continuously through chat PID turnover
         shell: pwsh
-        run: python -u .github/audio-e2e/acceptance.py
-      - name: Capture the verified picker on the isolated desktop
-        if: success() && env.EXCLUSION_CONTROL != '1'
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          python -m pip install -q pywinauto==0.6.9 Pillow
-          python -u .github/audio-e2e/picker_evidence.py
-      - name: Keep picker screenshot
-        if: success() && env.EXCLUSION_CONTROL != '1'
+        run: python -u .github/audio-e2e/restart_acceptance.py
+      - name: Preserve short-window measurements
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: windows-audio-picker
-          path: ${{ runner.temp }}/rd-audio-peer/audio-picker.png
-          if-no-files-found: ignore
+          name: windows-viewer-restart-measurements
+          path: ${{ runner.temp }}/rd-audio-peer/restart-results.json
+          if-no-files-found: error
           retention-days: 7
-      - name: Verify live policy switches with the official CLI on this disposable VM
-        shell: pwsh
-        run: python -u .github/audio-e2e/live_apply.py
