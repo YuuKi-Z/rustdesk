@@ -1,0 +1,339 @@
+{
+  "kind": "native product exclusion, pre-encoder; no network/viewer",
+  "tested_source_commit": "daea1fb7a446cd21d6d9a9e228372aa8ae819a2c",
+  "native_source_blob": "f3aed854590132fd83c1afa921f88e8b4cd7a628",
+  "guarded_native_probe_sha256": "f5e2a64a562b343f48adb4ea81a69e61fb573afc5f4d03463c5f27c9e3a590c5",
+  "synthetic_player_sha256": "da090044000e03da8ea72fb2f1560a9ad8f344568b2777afd29c2c0a7d11d0af",
+  "windows_build": 26300,
+  "sample_rate": 48000,
+  "stereo": true,
+  "hann_window_ms": 10,
+  "hop_ms": 5,
+  "max_excluded_ratio_limit": 0.05,
+  "min_game_ratio_limit": 0.45,
+  "turnovers": [
+    {
+      "sequence": 1,
+      "handover": "gap",
+      "requested_ms": 0,
+      "old_pid": 668,
+      "new_pid": 10188,
+      "old_hz": 1300,
+      "new_hz": 2300,
+      "filtered_windows": 322,
+      "source_windows": 320,
+      "wall_s": 1.593,
+      "source_old_preroll_min_stereo_median": 0.999949,
+      "source_new_postroll_min_stereo_median": 0.999681,
+      "source_new_preroll_max_ratio": 0.001276,
+      "source_old_postroll_max_ratio": 0.001021,
+      "source_simultaneous_stereo_ms": [
+        0,
+        0
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001182,
+        "b": 0.001194,
+        "music": 0.001224
+      },
+      "game_min_ratio": 0.998627,
+      "pass": true
+    },
+    {
+      "sequence": 2,
+      "handover": "gap",
+      "requested_ms": 25,
+      "old_pid": 10188,
+      "new_pid": 49800,
+      "old_hz": 2300,
+      "new_hz": 1300,
+      "filtered_windows": 322,
+      "source_windows": 322,
+      "wall_s": 1.625,
+      "source_old_preroll_min_stereo_median": 0.99973,
+      "source_new_postroll_min_stereo_median": 0.999993,
+      "source_new_preroll_max_ratio": 0.001417,
+      "source_old_postroll_max_ratio": 0.001208,
+      "source_simultaneous_stereo_ms": [
+        0,
+        0
+      ],
+      "excluded_max_ratio": {
+        "a": 0.00143,
+        "b": 0.00123,
+        "music": 0.001275
+      },
+      "game_min_ratio": 0.998489,
+      "pass": true
+    },
+    {
+      "sequence": 3,
+      "handover": "gap",
+      "requested_ms": 75,
+      "old_pid": 49800,
+      "new_pid": 35036,
+      "old_hz": 1300,
+      "new_hz": 2300,
+      "filtered_windows": 340,
+      "source_windows": 340,
+      "wall_s": 1.688,
+      "source_old_preroll_min_stereo_median": 0.999889,
+      "source_new_postroll_min_stereo_median": 0.999683,
+      "source_new_preroll_max_ratio": 0.001388,
+      "source_old_postroll_max_ratio": 0.001014,
+      "source_simultaneous_stereo_ms": [
+        0,
+        0
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001214,
+        "b": 0.00127,
+        "music": 0.001381
+      },
+      "game_min_ratio": 0.998518,
+      "pass": true
+    },
+    {
+      "sequence": 4,
+      "handover": "gap",
+      "requested_ms": 200,
+      "old_pid": 35036,
+      "new_pid": 45200,
+      "old_hz": 2300,
+      "new_hz": 1300,
+      "filtered_windows": 360,
+      "source_windows": 358,
+      "wall_s": 1.797,
+      "source_old_preroll_min_stereo_median": 0.99972,
+      "source_new_postroll_min_stereo_median": 0.999993,
+      "source_new_preroll_max_ratio": 0.001405,
+      "source_old_postroll_max_ratio": 0.001183,
+      "source_simultaneous_stereo_ms": [
+        0,
+        0
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001334,
+        "b": 0.001235,
+        "music": 0.001151
+      },
+      "game_min_ratio": 0.9985,
+      "pass": true
+    },
+    {
+      "sequence": 5,
+      "handover": "gap",
+      "requested_ms": 500,
+      "old_pid": 45200,
+      "new_pid": 46404,
+      "old_hz": 1300,
+      "new_hz": 2300,
+      "filtered_windows": 420,
+      "source_windows": 424,
+      "wall_s": 2.109,
+      "source_old_preroll_min_stereo_median": 0.999893,
+      "source_new_postroll_min_stereo_median": 0.99971,
+      "source_new_preroll_max_ratio": 0.00138,
+      "source_old_postroll_max_ratio": 0.001101,
+      "source_simultaneous_stereo_ms": [
+        0,
+        0
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001308,
+        "b": 0.001305,
+        "music": 0.00136
+      },
+      "game_min_ratio": 0.99852,
+      "pass": true
+    },
+    {
+      "sequence": 6,
+      "handover": "overlap",
+      "requested_ms": 125,
+      "old_pid": 46404,
+      "new_pid": 36036,
+      "old_hz": 2300,
+      "new_hz": 1300,
+      "filtered_windows": 346,
+      "source_windows": 344,
+      "wall_s": 1.735,
+      "source_old_preroll_min_stereo_median": 0.999798,
+      "source_new_postroll_min_stereo_median": 0.999946,
+      "source_new_preroll_max_ratio": 0.001557,
+      "source_old_postroll_max_ratio": 0.001285,
+      "source_simultaneous_stereo_ms": [
+        80,
+        80
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001544,
+        "b": 0.00122,
+        "music": 0.001274
+      },
+      "game_min_ratio": 0.998708,
+      "pass": true
+    },
+    {
+      "sequence": 7,
+      "handover": "overlap",
+      "requested_ms": 220,
+      "old_pid": 36036,
+      "new_pid": 35964,
+      "old_hz": 1300,
+      "new_hz": 2300,
+      "filtered_windows": 366,
+      "source_windows": 362,
+      "wall_s": 1.828,
+      "source_old_preroll_min_stereo_median": 0.999922,
+      "source_new_postroll_min_stereo_median": 0.999709,
+      "source_new_preroll_max_ratio": 0.001387,
+      "source_old_postroll_max_ratio": 0.001078,
+      "source_simultaneous_stereo_ms": [
+        170,
+        170
+      ],
+      "excluded_max_ratio": {
+        "a": 0.00143,
+        "b": 0.001383,
+        "music": 0.001275
+      },
+      "game_min_ratio": 0.998468,
+      "pass": true
+    },
+    {
+      "sequence": 8,
+      "handover": "overlap",
+      "requested_ms": 350,
+      "old_pid": 35964,
+      "new_pid": 13932,
+      "old_hz": 2300,
+      "new_hz": 1300,
+      "filtered_windows": 388,
+      "source_windows": 390,
+      "wall_s": 1.937,
+      "source_old_preroll_min_stereo_median": 0.999774,
+      "source_new_postroll_min_stereo_median": 0.999951,
+      "source_new_preroll_max_ratio": 0.001518,
+      "source_old_postroll_max_ratio": 0.001308,
+      "source_simultaneous_stereo_ms": [
+        310,
+        310
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001214,
+        "b": 0.001301,
+        "music": 0.001381
+      },
+      "game_min_ratio": 0.998497,
+      "pass": true
+    },
+    {
+      "sequence": 9,
+      "handover": "overlap",
+      "requested_ms": 450,
+      "old_pid": 13932,
+      "new_pid": 25816,
+      "old_hz": 1300,
+      "new_hz": 2300,
+      "filtered_windows": 410,
+      "source_windows": 410,
+      "wall_s": 2.047,
+      "source_old_preroll_min_stereo_median": 0.999947,
+      "source_new_postroll_min_stereo_median": 0.999667,
+      "source_new_preroll_max_ratio": 0.001372,
+      "source_old_postroll_max_ratio": 0.001024,
+      "source_simultaneous_stereo_ms": [
+        410,
+        410
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001334,
+        "b": 0.001268,
+        "music": 0.001185
+      },
+      "game_min_ratio": 0.998479,
+      "pass": true
+    },
+    {
+      "sequence": 10,
+      "handover": "overlap",
+      "requested_ms": 650,
+      "old_pid": 25816,
+      "new_pid": 36364,
+      "old_hz": 2300,
+      "new_hz": 1300,
+      "filtered_windows": 450,
+      "source_windows": 450,
+      "wall_s": 2.25,
+      "source_old_preroll_min_stereo_median": 0.999725,
+      "source_new_postroll_min_stereo_median": 0.99996,
+      "source_new_preroll_max_ratio": 0.001248,
+      "source_old_postroll_max_ratio": 0.001253,
+      "source_simultaneous_stereo_ms": [
+        600,
+        600
+      ],
+      "excluded_max_ratio": {
+        "a": 0.001544,
+        "b": 0.00138,
+        "music": 0.00136
+      },
+      "game_min_ratio": 0.998704,
+      "pass": true
+    }
+  ],
+  "pass": true,
+  "baseline_stereo": {
+    "game": [
+      0.0032337,
+      0.0032337
+    ],
+    "a": [
+      0.0032329,
+      0.0032329
+    ],
+    "b": [
+      0.0032339,
+      0.0032331
+    ],
+    "music": [
+      0.0032322,
+      0.0032321
+    ]
+  },
+  "positive_control_35ms": {
+    "a": [
+      {
+        "count": 7,
+        "duration_range_ms": [
+          35,
+          35
+        ]
+      },
+      {
+        "count": 7,
+        "duration_range_ms": [
+          35,
+          35
+        ]
+      }
+    ],
+    "b": [
+      {
+        "count": 7,
+        "duration_range_ms": [
+          40,
+          40
+        ]
+      },
+      {
+        "count": 7,
+        "duration_range_ms": [
+          40,
+          40
+        ]
+      }
+    ]
+  }
+}
